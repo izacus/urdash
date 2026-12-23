@@ -1,0 +1,99 @@
+# Project Context: Modern External Web UI for UrBackup Server
+
+## Goal
+Build a modern, well-structured, responsive web UI for **UrBackup Server (tested on 2.5.39)** as an **external application** without modifying or forking the UrBackup Server backend.
+
+---
+
+## 1. How UrBackup Works Under the Hood (External Integration)
+
+UrBackup's built-in web UI is a legacy client-side SPA (Bootstrap 3, jQuery, DataTables, jqPlot) that communicates exclusively with the server over HTTP JSON RPC:
+
+- **Endpoint**: `POST /x?a=<action>` (`Content-Type: application/json; charset=UTF-8`, `X-Requested-With: XMLHttpRequest`)
+- **Authentication**: Challenge-response login (`a=salt` → password hashing → `a=login` → returns `ses` session token passed on subsequent requests). In the native UI, `ses` is held only in JS memory, so full page reloads drop the session.
+- **Observed RPC Actions**:
+  - `a=status` — Client list (`id`, `uid`, `name`, `groupname`, `ip`, `online`, `lastseen`, `lastbackup`, `lastbackup_image`, `file_ok`, `image_ok`, `image_disabled`, `os_simple`, `os_version_string`, `client_version_string`, `processes`), user capability flags (`admin`, `allow_add_client`, `remove_client`), `server_identity`, `server_pubkey`, `client_downloads`.
+  - `a=status_check` — Server storage/path health flags (`dir_error`, `max_path_str`, `system_err`).
+  - `a=progress` — Active/queued jobs (`progress[]`, polled periodically) + recent 20 completed jobs (`lastacts[]`).
+  - `a=backups` — Client list, per-client backup snapshots, and directory/file browser (+ file/ZIP download and restore actions).
+  - `a=logs` — Historical log summaries, individual log details, live log stream, and email report configuration.
+  - `a=usage`, `a=usagegraph`, `a=piegraph` — Storage usage table, time-series usage data (`day`/`month`/`year`), and per-client storage allocation.
+  - `a=settings` — Scoped configuration reads/writes (`Server`, `Group`, `Client`, `Mail`, `LDAP/AD`).
+  - `a=users` — User accounts and domain-level ACL rights.
+
+### External Deployment Architectures (No UrBackup Modifications Required)
+1. **Reverse Proxy + Static SPA**: Serve the new SPA via Nginx/Caddy/Traefik and proxy `/x` (and download paths) to UrBackup on the same origin (avoids CORS, streams downloads natively; SPA implements the salt/login handshake and persists `ses`).
+2. **External App + Thin BFF / Proxy Container (Recommended)**: A lightweight backend container (Node/TS, Go, Next.js/SvelteKit, etc.) talks to UrBackup's `/x?a=...` API, provides proper `HttpOnly` cookie sessions, aggregates multi-call views (e.g., Client Hub), normalizes quirky payloads, and streams file/ZIP/installer downloads through.
+- *Tip*: Keep UrBackup's native UI reachable on a fallback port/subdomain as an escape hatch for rare edge-case settings.
+
+---
+
+## 2. Current UrBackup UI Inventory (2.5.39)
+
+### Top-Level Sections
+1. **Status (Clients Table)**
+   - Columns (default): Checkbox + row action dropdown, Computer name, Online, Last seen, Last file backup, File backup status.
+   - Hidden/toggleable columns: Group name, Status, IP, Client version, Operating System.
+   - Row actions: Incremental/Full file backup, Incremental/Full image backup, Remove client.
+   - Bulk actions: Show all clients, Select all/none, Remove selected, With Selected (only file backups—image backups missing).
+   - Client onboarding below table: Pre-configured installer downloads (Windows/Linux per client) + Add New Client panel (auto-discovery info, `server_identity`/`server_pubkey`, add Internet/active client by name, discover passive client across networks by IP/hostname).
+2. **Activities**
+   - **Active Jobs** (polled): Computer name, Action, Details, Progress, Files in queue, stop/pause controls.
+   - **Last Activities** (last 20): ID, Computer name, Action, Details, Starting time, Required time, Used Storage (deletions show negative deltas).
+3. **Backups (3-Level Drill-Down)**
+   - Level 1: Clients list (`Computer name`, `Last file backup`).
+   - Level 2: Client backups grouped by File / Image (`Backup time`, `Backup ID`, `Incremental`, `Size`, `Archived?`, `Delete` on non-latest).
+   - Level 3: File browser with breadcrumb (`File`, `Size`, `Created`, `Last modified`, `Last accessed`, `List`/`Restore`/Download per row; `Download folder as ZIP` and `Restore folder to client` at folder level).
+4. **Logs (3 Stacked Concerns on One Page)**
+   - Historical logs table (Severity + Client filters; no search/pagination) → Detail view (`Level`, `Time`, `Message`, severity filter).
+   - Live Log stream (client filter).
+   - Email Reports configuration (recipients, trigger condition, min log level, custom report script).
+5. **Statistics**
+   - **Overview**: Storage usage line chart (`day | month | year`), Backup Statistics table (`Computer name`, `Images`, `Files`, `All`, `Sum`, `Recalculate statistics`), Storage allocation pie chart.
+   - **Per-Client**: Storage usage line chart (`day | month | year`).
+6. **Settings (~100+ Fields, 3-Tier Inheritance)**
+   - Top bar mixes 4 tabs (**General**, **Mail**, **LDAP/AD**, **Users**) with scope switchers (**Clients** dropdown, **Groups** dropdown, **+ Add new group**).
+   - **3-Tier Inheritance (`Server` → `Group` → `Client`)**: Clients with overrides have `*` suffix; each field has a 3-state toggle: Padlock (inherited), `A` (configured on client), Unlocked (overridden on server for this scope), plus global Reset.
+   - **General Sub-Tabs (10 on Server scope)**:
+     1. *Server* (14 fields: storage path, server URL, global file/image disables, auto-update, concurrency, cleanup window, DB auto-backup, local speed cap, global quota)
+     2. *File Backups* (10 fields: intervals, min/max counts, excluded/included wildcard lists, default dirs)
+     3. *Image Backups* (8 fields: intervals, min/max counts, volumes, VHD/VHDX format)
+     4. *Permissions* (13 client-side capability checkboxes)
+     5. *Client* (4 fields: startup delay, backup window, silent updates, soft client quota)
+     6. *Archive* (dynamic rule builder: frequency, retention, archive window `*;*;*;*`, backup type, volumes)
+     7. *Alerts* (7 fields: script selector, failure multipliers, emails, `[Important]` tag, recovery mail, nag interval)
+     8. *Local/passive clients* (3 fields: speed, encryption, compression)
+     9. *Internet/Active clients* (16 fields: server URL, proxy, speeds, hashing, monthly data caps, restore auth key)
+     10. *Advanced* (33 fields: temp buffers, transfer modes, image styles, DB cache, symlinks, CBT volumes, concurrency per client/group, tray password, beta options)
+   - **Group Scope**: Replaces `Server`/`Local` with **Group membership** (dual-listbox transfer UI + Delete group).
+   - **Mail** (10 SMTP settings), **LDAP/AD** (12 settings, marked experimental), **Users** (CRUD + raw ACL table mapping domain strings like `browse_backups`/`start_backup` to numeric client IDs or `all`).
+
+---
+
+## 3. Core Domain Entities
+1. **Client** — Identity, group, OS/version/IP, online status, backup health, installers, settings overrides.
+2. **Group** — Client collection with shared policy overrides.
+3. **Backup Snapshot** — Client-owned, File or Image, Full or Incremental, browsable/restorable/downloadable/deletable.
+4. **Job / Activity** — Live progress or historical run with storage delta.
+5. **Log & Live Stream** — Structured per-job logs + real-time tail.
+6. **Storage Telemetry** — Global & per-client time-series usage and allocation.
+7. **Policy & Access** — 3-tier settings (`Server → Group → Client`), Notifications (Mail + Alerts + Reports), Users/ACLs, LDAP/AD.
+
+---
+
+## 4. Key UX & IA Pain Points to Solve
+1. **Fragmented Client Context**: Managing one client requires jumping across all 6 top-level tabs—there is no unified Client Detail page.
+2. **Zero URL Routing & Fragile Auth**: No deep links or Back/Forward support; no current-user indicator or Logout button; reload drops session.
+3. **Settings Overload & Opaque Inheritance**: ~100+ fields with no search, a 4,400+ char semicolon-delimited string crammed into a single-line input (`Excluded files`), scope pickers mixed into functional tabs, and raw syntax (`*;*;*;*`, `1-7/1-3`, raw ACL domains/IDs).
+4. **Scattered Notifications**: SMTP is in `Settings → Mail`, alerts in `Settings → General → Alerts`, and reports at the bottom of `Logs`.
+5. **Inconsistent Tables & Broken Responsiveness**: Heavy DataTables on 2 pages, unpaginated/unsearchable tables on Logs & Activities; mobile viewports clip status columns and break controls.
+
+---
+
+## 5. Recommended Modern IA Direction
+- **App Shell**: Persistent left sidebar + top bar (global search/command palette, live jobs badge, user menu + Logout) with full URL routing (`/`, `/clients/:id`, `/clients/:id/backups/:backupId`, `/activities`, `/logs`, `/storage`, `/settings/...`).
+- **Dashboard**: Fleet health KPIs, active jobs, recent failures/warnings, and storage trend.
+- **Clients Hub**: Searchable fleet table + Add Client wizard (combining discovery, internet client setup, and installer downloads). Clicking a client opens a unified `/clients/:id` view with sub-tabs: **Overview**, **Backups & Restore**, **Activities**, **Logs**, **Storage**, and **Settings (Overrides)**.
+- **Backups & Restore**: Modern tree/split-pane file browser with multi-select restore and ZIP download.
+- **Activity & Logs Center**: Live jobs + searchable/paginated job history + filterable logs + live log tail drawer.
+- **Unified Settings**: Searchable settings navigation separating **Backup Policies**, **Groups**, **Notifications** (Mail + Alerts + Reports), and **Access Control** (human-friendly permission checkboxes + LDAP/AD), with clear inheritance badges (`Inherited from <Group>`, `Overridden`, `Client-defined`) and structured editors for exclude/include lists and schedule windows.
