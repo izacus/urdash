@@ -66,7 +66,11 @@
     <div class="card-header">
       <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Job · {{ job.action }}</h2>
       <div style="display:flex;gap:8px;align-items:center">
-        <span class="badge badge-accent mono">{{ job.percent }}%</span>
+        {% if job.indexing %}
+          <span class="badge badge-info mono">Indexing…</span>
+        {% else %}
+          <span class="badge badge-accent mono">{{ job.percent }}%</span>
+        {% endif %}
         <form method="post" action="/activities/stop" data-confirm="Stop active backup job on {{ client.name }}?" style="display:inline">
           <input type="hidden" name="client_id" value="{{ client.id }}" />
           <input type="hidden" name="job_id" value="{{ job.id }}" />
@@ -76,13 +80,21 @@
       </div>
     </div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
-      <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
-      <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
-        <span class="nowrap">{{ job.done_human }} / {{ job.total_human }}</span>
-        <span class="nowrap">Speed: {{ job.speed }}</span>
-        <span class="nowrap">ETA: {{ job.eta }}</span>
-        <span class="nowrap">Path: {{ job.details }}</span>
-      </div>
+      {% if job.indexing %}
+        <div class="progress-track" aria-label="Indexing files on client"><div class="progress-fill indeterminate"></div></div>
+        <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
+          <span class="nowrap">Indexing files on client…</span>
+          <span class="nowrap">Path: {{ job.details }}</span>
+        </div>
+      {% else %}
+        <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
+        <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
+          <span class="nowrap">{{ job.done_human }} / {{ job.total_human }}</span>
+          <span class="nowrap">Speed: {{ job.speed }}</span>
+          <span class="nowrap">ETA: {{ job.eta }}</span>
+          <span class="nowrap">Path: {{ job.details }}</span>
+        </div>
+      {% endif %}
     </div>
   </div>
   {% endif %}
@@ -317,7 +329,11 @@
     <div class="card-header">
       <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Job · {{ job.action }}</h2>
       <div style="display:flex;gap:8px;align-items:center">
-        <span class="badge badge-accent mono">{{ job.percent }}%</span>
+        {% if job.indexing %}
+          <span class="badge badge-info mono">Indexing…</span>
+        {% else %}
+          <span class="badge badge-accent mono">{{ job.percent }}%</span>
+        {% endif %}
         <form method="post" action="/activities/stop" data-confirm="Stop active backup job on {{ client.name }}?" style="display:inline">
           <input type="hidden" name="client_id" value="{{ client.id }}" />
           <input type="hidden" name="job_id" value="{{ job.id }}" />
@@ -327,13 +343,21 @@
       </div>
     </div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
-      <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
-      <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
-        <span class="nowrap">{{ job.done_human }} / {{ job.total_human }}</span>
-        <span class="nowrap">Speed: {{ job.speed }}</span>
-        <span class="nowrap">ETA: {{ job.eta }}</span>
-        <span class="nowrap">Path: {{ job.details }}</span>
-      </div>
+      {% if job.indexing %}
+        <div class="progress-track" aria-label="Indexing files on client"><div class="progress-fill indeterminate"></div></div>
+        <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
+          <span class="nowrap">Indexing files on client…</span>
+          <span class="nowrap">Path: {{ job.details }}</span>
+        </div>
+      {% else %}
+        <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
+        <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
+          <span class="nowrap">{{ job.done_human }} / {{ job.total_human }}</span>
+          <span class="nowrap">Speed: {{ job.speed }}</span>
+          <span class="nowrap">ETA: {{ job.eta }}</span>
+          <span class="nowrap">Path: {{ job.details }}</span>
+        </div>
+      {% endif %}
     </div>
   </div>
   {% endif %}

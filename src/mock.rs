@@ -174,6 +174,7 @@ impl MockStore {
             action: "Incremental file backup".into(),
             details: "Users/Jernej".into(),
             percent: 11,
+            indexing: false,
             done_human: "314.3 MB".into(),
             total_human: "2.68 GB".into(),
             eta: "17 min".into(),

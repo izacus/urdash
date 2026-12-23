@@ -222,7 +222,12 @@ impl UrBackupApi for UrBackupV25Client {
             .progress
             .into_iter()
             .map(|j| {
-                let pct = j.pcdone.clamp(0, 100) as u8;
+                let indexing = j.pcdone < 0 || j.details.to_ascii_lowercase().contains("index");
+                let pct = if indexing {
+                    0
+                } else {
+                    j.pcdone.clamp(0, 100) as u8
+                };
                 let eta = match j.eta_ms {
                     Some(ms) if ms > 0 => format!("{} min", (ms / 60_000).max(1)),
                     _ => "—".into(),
@@ -234,6 +239,7 @@ impl UrBackupApi for UrBackupV25Client {
                     action: action_code_label(j.action).into(),
                     details: if j.details.is_empty() { "—".into() } else { j.details },
                     percent: pct,
+                    indexing,
                     done_human: format_bytes(j.done_bytes),
                     total_human: format_bytes(j.total_bytes),
                     eta,

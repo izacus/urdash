@@ -24,6 +24,7 @@ pub struct FakeUrBackup {
     pub base_url: String,
     pub calls: Arc<Mutex<Vec<RecordedCall>>>,
     pub expire_sessions: Arc<AtomicBool>,
+    pub indexing_progress: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -35,9 +36,11 @@ impl FakeUrBackup {
     pub async fn spawn(valid_password: &str) -> Self {
         let calls: Arc<Mutex<Vec<RecordedCall>>> = Arc::new(Mutex::new(Vec::new()));
         let expire_sessions = Arc::new(AtomicBool::new(false));
+        let indexing_progress = Arc::new(AtomicBool::new(false));
 
         let calls_ref = calls.clone();
         let expire_ref = expire_sessions.clone();
+        let indexing_ref = indexing_progress.clone();
         let expected_pw = compute_login_hash(valid_password, "livesalt", "livernd", Some(100));
 
         let app = Router::new().route(
@@ -45,6 +48,7 @@ impl FakeUrBackup {
             post(move |Query(q): Query<ActionQuery>, Form(body): Form<HashMap<String, String>>| {
                 let calls = calls_ref.clone();
                 let expire = expire_ref.clone();
+                let indexing = indexing_ref.clone();
                 let expected = expected_pw.clone();
                 async move {
                     calls.lock().unwrap().push((q.a.clone(), body.clone()));
@@ -86,14 +90,17 @@ impl FakeUrBackup {
                             "admin": 1, "allow_add_client": 1, "remove_client": 1,
                             "server_identity": "#LIVEID", "server_pubkey": "LIVEPUBKEY"
                         })),
-                        "progress" => Json(json!({
-                            "progress": [{
-                                "id": 88, "clientid": 1, "name": "LiveCharon", "action": 1,
-                                "pcdone": 42, "done_bytes": 500000000, "total_bytes": 1200000000,
-                                "eta_ms": 180000, "details": "Users"
-                            }],
-                            "lastacts": []
-                        })),
+                        "progress" => {
+                            let pc = if indexing.load(Ordering::SeqCst) { -1 } else { 42 };
+                            Json(json!({
+                                "progress": [{
+                                    "id": 88, "clientid": 1, "name": "LiveCharon", "action": 1,
+                                    "pcdone": pc, "done_bytes": 500000000, "total_bytes": 1200000000,
+                                    "eta_ms": 180000, "details": "Users"
+                                }],
+                                "lastacts": []
+                            }))
+                        }
                         "usage" => Json(json!({
                             "usage": [
                                 {"name": "LiveCharon", "files": 8.58134e+10, "images": 0, "used": 8.58134e+10},
@@ -127,7 +134,11 @@ impl FakeUrBackup {
                             }
                         }
                         "settings" => Json(json!({
-                            "settings": { "backupfolder": "/live-backups", "max_sim_backups": "4" }
+                            "settings": {
+                                "backupfolder": "/live-backups",
+                                "max_sim_backups": "4",
+                                "global_soft_fs_quota": "800G"
+                            }
                         })),
                         _ => Json(json!({ "ok": true })),
                     }
@@ -158,6 +169,7 @@ impl FakeUrBackup {
             base_url: format!("http://{addr}"),
             calls,
             expire_sessions,
+            indexing_progress,
         }
     }
 }

@@ -44,6 +44,7 @@ pub struct ActiveJob {
     pub action: String,
     pub details: String,
     pub percent: u8,
+    pub indexing: bool,
     pub done_human: String,
     pub total_human: String,
     pub eta: String,

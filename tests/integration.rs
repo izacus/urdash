@@ -974,4 +974,28 @@ use urui::web::{build_app, parse_env_bool, AppState};
         assert!(calls.iter().any(|(a, b)| a == "usage" && b.get("recalc").map(|s| s.as_str()) == Some("1")));
         assert!(calls.iter().any(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("groupadd")));
         assert!(calls.iter().any(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("groupremove")));
+        drop(calls);
+
+        // 11. When upstream reports pcdone = -1, dashboard shows Indexing state + indeterminate bar + real soft quota
+        fake.indexing_progress.store(true, std::sync::atomic::Ordering::SeqCst);
+        let r_idx_dash = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let idx_dash_html = String::from_utf8_lossy(
+            &r_idx_dash.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(idx_dash_html.contains("Indexing…"));
+        assert!(idx_dash_html.contains("progress-fill indeterminate"));
+        assert!(idx_dash_html.contains("Indexing files on client…"));
+        assert!(idx_dash_html.contains("Soft quota: 800 GiB"));
+        assert!(!idx_dash_html.contains("Server quota"));
     }

@@ -35,11 +35,19 @@
             <div class="faint mono" style="font-size:11.5px">{{ j.details }}</div>
           </td>
           <td style="min-width:170px">
-            <div style="display:flex;justify-content:space-between;font-size:12px;gap:8px" class="mono nowrap">
-              <span>{{ j.percent }}%</span>
-              <span class="muted">{{ j.done_human }} / {{ j.total_human }}</span>
-            </div>
-            <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:{{ j.percent }}%"></div></div>
+            {% if j.indexing %}
+              <div style="display:flex;justify-content:space-between;font-size:12px;gap:8px" class="mono nowrap">
+                <span class="badge badge-info">Indexing…</span>
+                <span class="muted">Scanning files</span>
+              </div>
+              <div class="progress-track" style="margin-top:4px"><div class="progress-fill indeterminate"></div></div>
+            {% else %}
+              <div style="display:flex;justify-content:space-between;font-size:12px;gap:8px" class="mono nowrap">
+                <span>{{ j.percent }}%</span>
+                <span class="muted">{{ j.done_human }} / {{ j.total_human }}</span>
+              </div>
+              <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:{{ j.percent }}%"></div></div>
+            {% endif %}
           </td>
           <td class="mono nowrap">{{ j.speed }}</td>
           <td class="mono nowrap">{{ j.eta }}</td>

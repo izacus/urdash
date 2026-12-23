@@ -557,6 +557,46 @@ fn apply_live_settings(
     fields
 }
 
+fn parse_quota_bytes(raw: &str) -> Option<u64> {
+    let s = raw.trim().to_ascii_uppercase();
+    if s.is_empty() || s == "0" || s.ends_with('%') {
+        return None;
+    }
+    let split_idx = s
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(s.len());
+    let num: f64 = s[..split_idx].trim().parse().ok()?;
+    if !num.is_finite() || num <= 0.0 {
+        return None;
+    }
+    let unit = s[split_idx..].trim();
+    let mult: f64 = match unit {
+        "" | "B" => 1.0,
+        "K" | "KB" | "KIB" => 1024.0,
+        "M" | "MB" | "MIB" => 1024.0 * 1024.0,
+        "G" | "GB" | "GIB" => 1024.0 * 1024.0 * 1024.0,
+        "T" | "TB" | "TIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        "P" | "PB" | "PIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((num * mult) as u64)
+}
+
+fn format_quota_label(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() || s == "0" {
+        return "Unlimited".into();
+    }
+    if s.ends_with('%') {
+        return format!("{s} of disk");
+    }
+    if let Some(bytes) = parse_quota_bytes(s) {
+        let formatted = api::v2_5::dto::format_bytes(bytes as i64);
+        return formatted.replace(".00 ", " ");
+    }
+    s.to_string()
+}
+
 struct LiveContext {
     store: MockStore,
     live: Option<(Arc<dyn UrBackupApi>, String)>,
@@ -581,12 +621,13 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         return Err(res);
     };
 
-    let (status_res, progress_res, usage_res, graph_res, logs_res) = tokio::join!(
+    let (status_res, progress_res, usage_res, graph_res, logs_res, settings_res) = tokio::join!(
         api.status(&session.ses),
         api.progress(&session.ses),
         api.usage(&session.ses),
         api.usage_graph(&session.ses, "day", None),
         api.logs(&session.ses, None),
+        api.get_settings(&session.ses, &SettingsScope::Server),
     );
 
     let status = match status_res {
@@ -654,7 +695,11 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         }
         if let Some(job) = active_jobs.iter().find(|j| j.client_id == c.id) {
             c.active_progress = Some(job.percent);
-            c.active_label = Some(format!("{} · {}%", job.action, job.percent));
+            c.active_label = Some(if job.indexing {
+                format!("{} · Indexing…", job.action)
+            } else {
+                format!("{} · {}%", job.action, job.percent)
+            });
         }
         c.recent_errors = logs
             .iter()
@@ -672,18 +717,46 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         .unwrap_or("urbackup")
         .to_string();
 
+    let server_settings_map = settings_res.unwrap_or_default();
+    let get_str = |k: &str| -> String {
+        server_settings_map
+            .get(k)
+            .map(|v| match v {
+                serde_json::Value::String(s) => s.trim().to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                _ => String::new(),
+            })
+            .unwrap_or_default()
+    };
+    let storage_path = {
+        let p = get_str("backupfolder");
+        if p.is_empty() { "/backups".into() } else { p }
+    };
+    let raw_quota = get_str("global_soft_fs_quota");
+    let quota_human = format_quota_label(&raw_quota);
+    let used_pct = parse_quota_bytes(&raw_quota)
+        .filter(|&qb| qb > 0)
+        .map(|qb| ((total_bytes as f64 / qb as f64) * 1000.0).round() / 10.0)
+        .unwrap_or(0.0);
+    let max_concurrent = get_str("max_sim_backups").parse::<u32>().unwrap_or(2);
+    let cleanup_window = {
+        let w = get_str("cleanup_window");
+        if w.is_empty() { "Configured on server".into() } else { w }
+    };
+
     let all_images_disabled = !clients.is_empty() && clients.iter().all(|c| c.image_disabled);
     let overview = ServerOverview {
         server_version: api.version().as_str().into(),
         server_host: host,
         server_identity: status.server_identity,
         server_pubkey_short: status.server_pubkey.chars().take(36).collect(),
-        storage_path: "/backups".into(),
-        quota_human: "Server quota".into(),
+        storage_path,
+        quota_human,
         used_human: format!("{total_gb:.1} GB"),
-        used_pct: 0.0,
-        max_concurrent: 2,
-        cleanup_window: "Configured on server".into(),
+        used_pct,
+        max_concurrent,
+        cleanup_window,
         image_backups_disabled: all_images_disabled,
         mock_mode: false,
     };
