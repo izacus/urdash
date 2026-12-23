@@ -166,3 +166,6 @@ Both Rust and JavaScript test suites run automatically on every push and pull re
 ## Documentation
 - [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) — UrBackup 2.5.39 RPC integration details and UI inventory.
 - [REQUIREMENTS.md](REQUIREMENTS.md) — Functional, visual, security, and testing specification.
+
+## License
+UrDash is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for the full text.
