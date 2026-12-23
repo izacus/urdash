@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta id="urui-color-scheme" name="color-scheme" content="light dark" />
-  <title>Sign In · UrUI</title>
+  <meta id="urdash-color-scheme" name="color-scheme" content="light dark" />
+  <title>Sign In · UrDash</title>
   <script>
     (function(){
-      var t = localStorage.getItem("urui-theme");
+      var t = localStorage.getItem("urdash-theme");
       if (t !== "dark" && t !== "light" && t !== "auto") t = "auto";
       document.documentElement.setAttribute("data-theme", t);
-      var meta = document.getElementById("urui-color-scheme");
+      var meta = document.getElementById("urdash-color-scheme");
       if (meta) meta.setAttribute("content", t === "light" ? "only light" : (t === "dark" ? "dark" : "light dark"));
     })();
   </script>
@@ -19,12 +19,12 @@
   <script src="/static/js/app.js?v=5" defer></script>
 </head>
 <body style="display:grid;place-items:center;min-height:100vh;padding:20px">
-  <div id="urui-progress-bar" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
+  <div id="urdash-progress-bar" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
   <div class="card card-pad" style="width:min(400px,100%);display:flex;flex-direction:column;gap:16px">
     <div style="display:flex;align-items:center;gap:10px">
       <div class="brand-mark" aria-hidden="true">Ur</div>
       <div>
-        <div class="brand-name" style="font-size:16px">UrUI</div>
+        <div class="brand-name" style="font-size:16px">UrDash</div>
         <div class="brand-sub mono">{{ server_url }}</div>
       </div>
     </div>
@@ -45,6 +45,6 @@
       <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px" data-loading-text="Signing in…">Sign in to UrBackup</button>
     </form>
   </div>
-  <div id="urui-toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="urdash-toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

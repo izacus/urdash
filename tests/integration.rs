@@ -9,8 +9,8 @@ use common::fake_urbackup::FakeUrBackup;
 use http_body_util::BodyExt;
 use std::sync::Arc;
 use tower::ServiceExt;
-use urui::api::{create_client_with_options, ClientOptions, ServerApiVersion};
-use urui::web::{build_app, parse_env_bool, AppState};
+use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion};
+use urdash::web::{build_app, parse_env_bool, AppState};
 
     async fn get_page(uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
         let app = build_app(Arc::new(AppState::mock_only()));
@@ -340,7 +340,7 @@ use urui::web::{build_app, parse_env_bool, AppState};
         assert_eq!(st_status, StatusCode::OK);
         let etag = headers.get(header::ETAG).unwrap().to_str().unwrap().to_string();
         assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-cache");
-        assert!(js.contains("UrUICore"));
+        assert!(js.contains("UrDashCore"));
 
         // Verify ETag revalidation returns 304 Not Modified
         let app = build_app(Arc::new(AppState::mock_only()));
@@ -631,7 +631,7 @@ use urui::web::{build_app, parse_env_bool, AppState};
     #[tokio::test]
     async fn every_button_and_route_works_in_live_mode_with_zero_mock_stubs() {
         let fake = common::fake_urbackup::FakeUrBackup::spawn("secret").await;
-        let client = urui::api::create_client(&fake.base_url, urui::api::ServerApiVersion::V2_5);
+        let client = urdash::api::create_client(&fake.base_url, urdash::api::ServerApiVersion::V2_5);
         let state = Arc::new(AppState::configure(Some(client), 1800, false));
         let app = build_app(state);
 
@@ -704,14 +704,14 @@ use urui::web::{build_app, parse_env_bool, AppState};
                 "GET {path} still contains a stubbed data-toast button!"
             );
             assert!(
-                html.contains("id=\"urui-progress-bar\""),
+                html.contains("id=\"urdash-progress-bar\""),
                 "GET {path} missing top progress bar!"
             );
         }
 
         // Login page also renders top progress bar and loads app.js for double-tap guard
         let (_, _, login_html) = get_page("/login").await;
-        assert!(login_html.contains("id=\"urui-progress-bar\""));
+        assert!(login_html.contains("id=\"urdash-progress-bar\""));
         assert!(login_html.contains("/static/js/app.js"));
 
         // 2. Live settings hydration shows upstream /live-backups instead of mock /backups
@@ -1003,14 +1003,14 @@ use urui::web::{build_app, parse_env_bool, AppState};
 
     #[test]
     fn cli_flags_parse_all_env_vars_and_override_env_values() {
-        use urui::config::{Config, ParseOutcome};
+        use urdash::config::{Config, ParseOutcome};
 
         let env = |k: &str| match k {
-            "URUI_BIND" => Some("0.0.0.0:4000".into()),
-            "URUI_HTTPS_BIND" => Some("0.0.0.0:4443".into()),
-            "URUI_TLS_DISABLE" => Some("false".into()),
-            "URUI_TLS_HOSTS" => Some("env.lan".into()),
-            "URUI_SESSION_IDLE_SECS" => Some("900".into()),
+            "URDASH_BIND" => Some("0.0.0.0:4000".into()),
+            "URDASH_HTTPS_BIND" => Some("0.0.0.0:4443".into()),
+            "URDASH_TLS_DISABLE" => Some("false".into()),
+            "URDASH_TLS_HOSTS" => Some("env.lan".into()),
+            "URDASH_SESSION_IDLE_SECS" => Some("900".into()),
             "URBACKUP_URL" => Some("https://env.example".into()),
             "URBACKUP_INSECURE_TLS" => Some("false".into()),
             _ => None,

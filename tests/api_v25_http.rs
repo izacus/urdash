@@ -2,8 +2,8 @@ mod common;
 
 use common::fake_urbackup::FakeUrBackup;
 use std::collections::HashMap;
-use urui::api::v2_5::UrBackupV25Client;
-use urui::api::{ApiError, RestoreTarget, SettingsScope, UrBackupApi};
+use urdash::api::v2_5::UrBackupV25Client;
+use urdash::api::{ApiError, RestoreTarget, SettingsScope, UrBackupApi};
 
 #[tokio::test]
 async fn full_v25_http_roundtrip_login_status_settings_save_and_expiry() {

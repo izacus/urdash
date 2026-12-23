@@ -2,7 +2,7 @@
 //! Skipped unless `URBACKUP_TEST_URL`, `URBACKUP_TEST_USER`, and `URBACKUP_TEST_PASS`
 //! are set in the environment (never hardcode credentials in source).
 
-use urui::api::{create_client_with_options, ClientOptions, ServerApiVersion, SettingsScope};
+use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion, SettingsScope};
 
 #[tokio::test]
 async fn live_upstream_read_only_smoke_test() {

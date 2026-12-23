@@ -23,17 +23,17 @@ pub enum ParseOutcome {
 }
 
 pub const HELP_TEXT: &str = "\
-UrUI — Modern external single-binary web UI for UrBackup Server
+UrDash — Modern external single-binary web UI for UrBackup Server
 
 USAGE:
-    urui [OPTIONS]
+    urdash [OPTIONS]
 
 OPTIONS (CLI flags override environment variables):
-    -b, --bind <ADDR>              HTTP listen address [env: URUI_BIND] [default: 127.0.0.1:3000]
-        --https-bind <ADDR>        HTTPS listen address or 'off' [env: URUI_HTTPS_BIND] [default: 127.0.0.1:3443]
-        --tls-disable[=BOOL]       Disable HTTPS listener completely [env: URUI_TLS_DISABLE]
-        --tls-hosts <HOSTS>        Comma-separated SAN hostnames/IPs for self-signed cert [env: URUI_TLS_HOSTS]
-        --session-idle-secs <SEC>  Sliding idle session timeout in seconds (>= 60) [env: URUI_SESSION_IDLE_SECS] [default: 1800]
+    -b, --bind <ADDR>              HTTP listen address [env: URDASH_BIND] [default: 127.0.0.1:3000]
+        --https-bind <ADDR>        HTTPS listen address or 'off' [env: URDASH_HTTPS_BIND] [default: 127.0.0.1:3443]
+        --tls-disable[=BOOL]       Disable HTTPS listener completely [env: URDASH_TLS_DISABLE]
+        --tls-hosts <HOSTS>        Comma-separated SAN hostnames/IPs for self-signed cert [env: URDASH_TLS_HOSTS]
+        --session-idle-secs <SEC>  Sliding idle session timeout in seconds (>= 60) [env: URDASH_SESSION_IDLE_SECS] [default: 1800]
     -u, --urbackup-url <URL>       Upstream UrBackup Server URL (omit for mock mode) [env: URBACKUP_URL]
         --insecure-tls[=BOOL]      Skip TLS verification for upstream UrBackup server [env: URBACKUP_INSECURE_TLS]
     -h, --help                     Print this help message and exit
@@ -52,13 +52,13 @@ impl Config {
         F: Fn(&str) -> Option<String>,
     {
         let mut cfg = Config {
-            http_bind: env("URUI_BIND")
+            http_bind: env("URDASH_BIND")
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| "127.0.0.1:3000".into()),
-            https_bind: env("URUI_HTTPS_BIND").unwrap_or_else(|| "127.0.0.1:3443".into()),
-            tls_disabled: parse_env_bool(env("URUI_TLS_DISABLE").as_deref()),
-            tls_hosts: split_hosts(&env("URUI_TLS_HOSTS").unwrap_or_default()),
-            session_idle_secs: env("URUI_SESSION_IDLE_SECS")
+            https_bind: env("URDASH_HTTPS_BIND").unwrap_or_else(|| "127.0.0.1:3443".into()),
+            tls_disabled: parse_env_bool(env("URDASH_TLS_DISABLE").as_deref()),
+            tls_hosts: split_hosts(&env("URDASH_TLS_HOSTS").unwrap_or_default()),
+            session_idle_secs: env("URDASH_SESSION_IDLE_SECS")
                 .and_then(|s| s.trim().parse::<u64>().ok())
                 .filter(|&v| v >= 60)
                 .unwrap_or(DEFAULT_IDLE_TTL_SECS),
@@ -76,7 +76,7 @@ impl Config {
             }
             if arg == "-V" || arg == "--version" {
                 return Ok(ParseOutcome::Version(format!(
-                    "urui {}",
+                    "urdash {}",
                     env!("CARGO_PKG_VERSION")
                 )));
             }

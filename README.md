@@ -1,4 +1,4 @@
-# UrUI — Modern External Web UI for UrBackup Server
+# UrDash — Modern External Web UI for UrBackup Server
 
 A fast, single-binary, responsive external web UI for **UrBackup Server (tested on 2.5.39)** built in Rust (`axum` + `askama` + `reqwest`/`rustls` + `rust-embed`) with zero Node/npm runtime or build dependencies.
 
@@ -21,7 +21,7 @@ cargo build --release
 
 ### Run in Mock Mode (Default)
 ```powershell
-.\target\release\urui.exe
+.\target\release\urdash.exe
 # Listening on https://127.0.0.1:3000 (self-signed TLS)
 ```
 
@@ -29,51 +29,51 @@ cargo build --release
 **PowerShell (Windows):**
 ```powershell
 $env:URBACKUP_URL = "https://backup.example.com"
-$env:URUI_BIND = "0.0.0.0:3000"
-$env:URUI_TLS_HOSTS = "urui.lan,192.168.1.10"
-.\target\release\urui.exe
+$env:URDASH_BIND = "0.0.0.0:3000"
+$env:URDASH_TLS_HOSTS = "urdash.lan,192.168.1.10"
+.\target\release\urdash.exe
 ```
 
 **Bash (Linux / macOS):**
 ```bash
 URBACKUP_URL="https://backup.example.com" \
-URUI_BIND="0.0.0.0:3000" \
-URUI_TLS_HOSTS="urui.lan,192.168.1.10" \
-./target/release/urui
+URDASH_BIND="0.0.0.0:3000" \
+URDASH_TLS_HOSTS="urdash.lan,192.168.1.10" \
+./target/release/urdash
 ```
 
 Then open `https://<host>:3443/login` (or `http://<host>:3000/login`) and sign in with your UrBackup credentials.
 
 ### Run with Docker
 ```bash
-docker run -d --name urui \
+docker run -d --name urdash \
   -p 3000:3000 \
   -p 3443:3443 \
   -e URBACKUP_URL="https://backup.example.com" \
-  -e URUI_TLS_HOSTS="urui.lan,192.168.1.10" \
-  ghcr.io/<owner>/urui:latest
+  -e URDASH_TLS_HOSTS="urdash.lan,192.168.1.10" \
+  ghcr.io/<owner>/urdash:latest
 ```
 
 Or build locally:
 ```bash
-docker build -t urui .
-docker run --rm -p 3000:3000 -p 3443:3443 -e URBACKUP_URL="https://backup.example.com" urui
+docker build -t urdash .
+docker run --rm -p 3000:3000 -p 3443:3443 -e URBACKUP_URL="https://backup.example.com" urdash
 ```
 
 ---
 
 ## Configuration (Environment Variables & CLI Flags)
 
-Every environment variable can also be passed as a CLI flag (CLI flags take precedence over environment variables; run `urui --help` for full usage).
+Every environment variable can also be passed as a CLI flag (CLI flags take precedence over environment variables; run `urdash --help` for full usage).
 
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
-| `URUI_BIND` | `-b`, `--bind <ADDR>` | `127.0.0.1:3000` | HTTP listen address and port. |
-| `URUI_HTTPS_BIND` | `--https-bind <ADDR>` | `127.0.0.1:3443` | HTTPS listen address and port (served simultaneously with HTTP using an auto-generated self-signed cert; set to `off` to disable). |
-| `URUI_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely. |
-| `URUI_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
-| `URUI_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
-| `URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.virag.si` or `http://127.0.0.1:55414`). When unset, UrUI runs in stateless read-only mock mode. |
+| `URDASH_BIND` | `-b`, `--bind <ADDR>` | `127.0.0.1:3000` | HTTP listen address and port. |
+| `URDASH_HTTPS_BIND` | `--https-bind <ADDR>` | `127.0.0.1:3443` | HTTPS listen address and port (served simultaneously with HTTP using an auto-generated self-signed cert; set to `off` to disable). |
+| `URDASH_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely. |
+| `URDASH_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
+| `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
+| `URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.virag.si` or `http://127.0.0.1:55414`). When unset, UrDash runs in stateless read-only mock mode. |
 | `URBACKUP_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
 
 ---

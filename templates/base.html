@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta id="urui-color-scheme" name="color-scheme" content="light dark" />
-  <title>{% block title %}UrUI{% endblock %} · UrBackup</title>
+  <meta id="urdash-color-scheme" name="color-scheme" content="light dark" />
+  <title>{% block title %}UrDash{% endblock %} · UrBackup</title>
   <script>
     (function(){
-      var t = localStorage.getItem("urui-theme");
+      var t = localStorage.getItem("urdash-theme");
       if (t !== "dark" && t !== "light" && t !== "auto") t = "auto";
       document.documentElement.setAttribute("data-theme", t);
-      var meta = document.getElementById("urui-color-scheme");
+      var meta = document.getElementById("urdash-color-scheme");
       if (meta) meta.setAttribute("content", t === "light" ? "only light" : (t === "dark" ? "dark" : "light dark"));
     })();
   </script>
@@ -19,14 +19,14 @@
   <script src="/static/js/app.js?v=5" defer></script>
 </head>
 <body>
-  <div id="urui-progress-bar" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
+  <div id="urdash-progress-bar" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
   <div id="app-shell" class="app-shell">
     <div class="sidebar-backdrop" onclick="closeMobileSidebar()" aria-hidden="true"></div>
     <aside class="sidebar" aria-label="Sidebar">
-      <a href="/" class="brand" title="UrUI Dashboard">
+      <a href="/" class="brand" title="UrDash Dashboard">
         <div class="brand-mark" aria-hidden="true">Ur</div>
         <div class="brand-text">
-          <span class="brand-name">UrUI</span>
+          <span class="brand-name">UrDash</span>
           <span class="brand-sub mono">{{ overview.server_host }}</span>
         </div>
       </a>
@@ -127,6 +127,6 @@
     </div>
   </div>
 
-  <div id="urui-toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="urdash-toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

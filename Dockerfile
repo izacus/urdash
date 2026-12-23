@@ -20,16 +20,16 @@ COPY templates ./templates
 COPY static ./static
 RUN touch src/lib.rs src/main.rs \
     && cargo build --release --locked \
-    && strip target/release/urui
+    && strip target/release/urdash
 
 # ~2 MB static distroless image: no shell, no libc, includes CA roots & nonroot user (65532)
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 
-COPY --from=builder /app/target/release/urui /urui
+COPY --from=builder /app/target/release/urdash /urdash
 
-ENV URUI_BIND=0.0.0.0:3000 \
-    URUI_HTTPS_BIND=0.0.0.0:3443
+ENV URDASH_BIND=0.0.0.0:3000 \
+    URDASH_HTTPS_BIND=0.0.0.0:3443
 
 EXPOSE 3000 3443
 
-ENTRYPOINT ["/urui"]
+ENTRYPOINT ["/urdash"]

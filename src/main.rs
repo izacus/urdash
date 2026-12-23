@@ -1,8 +1,8 @@
 use std::sync::Arc;
-use urui::api::{create_client_with_options, ClientOptions, ServerApiVersion};
-use urui::config::{Config, ParseOutcome};
-use urui::tls;
-use urui::web::{build_app, AppState};
+use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion};
+use urdash::config::{Config, ParseOutcome};
+use urdash::tls;
+use urdash::web::{build_app, AppState};
 
 #[tokio::main]
 async fn main() {
@@ -36,7 +36,7 @@ async fn main() {
             },
         );
         println!(
-            "UrUI connected to UrBackup API {} ({})",
+            "UrDash connected to UrBackup API {} ({})",
             api.version().as_str(),
             api.base_url()
         );
@@ -77,7 +77,7 @@ async fn main() {
         let https_app = build_app(https_state);
 
         println!(
-            "UrUI listening on http://{} AND https://{} (self-signed TLS, session idle TTL {}s)",
+            "UrDash listening on http://{} AND https://{} (self-signed TLS, session idle TTL {}s)",
             cfg.http_bind, cfg.https_bind, cfg.session_idle_secs
         );
 
@@ -94,7 +94,7 @@ async fn main() {
         tokio::join!(http_task, https_task);
     } else {
         println!(
-            "UrUI listening on http://{} (HTTPS disabled, session idle TTL {}s)",
+            "UrDash listening on http://{} (HTTPS disabled, session idle TTL {}s)",
             cfg.http_bind, cfg.session_idle_secs
         );
         if let Err(err) = axum::serve(http_listener, http_app).await {

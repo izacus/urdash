@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
-pub const COOKIE_NAME: &str = "urui_session";
+pub const COOKIE_NAME: &str = "urdash_session";
 /// Matches UrBackup Server's default 30-minute sliding idle session timeout.
 pub const DEFAULT_IDLE_TTL_SECS: u64 = 1800;
 const MAX_SESSIONS: usize = 1024;
@@ -137,10 +137,10 @@ pub fn set_session_cookie_header(cookie_id: &str, max_age_secs: u64, secure: boo
 pub fn clear_session_cookie_header(secure: bool) -> HeaderValue {
     if secure {
         HeaderValue::from_static(
-            "urui_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
+            "urdash_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
         )
     } else {
-        HeaderValue::from_static("urui_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+        HeaderValue::from_static("urdash_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
     }
 }
 

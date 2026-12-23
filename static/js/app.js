@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const Core = window.UrUICore;
+  const Core = window.UrDashCore;
   if (!Core) return;
 
   const root = document.documentElement;
@@ -9,11 +9,11 @@
     const safe = Core.normalizeTheme(mode);
     root.setAttribute("data-theme", safe);
     root.style.colorScheme = safe === "light" ? "only light" : (safe === "dark" ? "dark" : "light dark");
-    const meta = document.getElementById("urui-color-scheme");
+    const meta = document.getElementById("urdash-color-scheme");
     if (meta) {
       meta.setAttribute("content", safe === "light" ? "only light" : (safe === "dark" ? "dark" : "light dark"));
     }
-    localStorage.setItem("urui-theme", safe);
+    localStorage.setItem("urdash-theme", safe);
     const label = document.getElementById("theme-label");
     if (label) label.textContent = Core.formatThemeLabel(safe);
   }
@@ -32,7 +32,7 @@
       if (btn) btn.setAttribute("aria-expanded", String(open));
     } else {
       const collapsed = shell.classList.toggle("sidebar-collapsed");
-      localStorage.setItem("urui-sidebar", collapsed ? "collapsed" : "open");
+      localStorage.setItem("urdash-sidebar", collapsed ? "collapsed" : "open");
       if (btn) btn.setAttribute("aria-expanded", String(!collapsed));
     }
   };
@@ -46,7 +46,7 @@
 
   let toastTimer = null;
   window.showToast = function (msg) {
-    const el = document.getElementById("urui-toast");
+    const el = document.getElementById("urdash-toast");
     if (!el) return;
     el.textContent = msg;
     el.classList.add("show");
@@ -60,7 +60,7 @@
 
   function startProgress() {
     progressDepth++;
-    const bar = document.getElementById("urui-progress-bar");
+    const bar = document.getElementById("urdash-progress-bar");
     if (bar) {
       bar.classList.add("active");
       bar.setAttribute("aria-hidden", "false");
@@ -70,7 +70,7 @@
   function stopProgress(force) {
     progressDepth = force ? 0 : Math.max(0, progressDepth - 1);
     if (progressDepth === 0) {
-      const bar = document.getElementById("urui-progress-bar");
+      const bar = document.getElementById("urdash-progress-bar");
       if (bar) {
         bar.classList.remove("active");
         bar.setAttribute("aria-hidden", "true");
@@ -542,10 +542,10 @@
   });
 
   document.addEventListener("DOMContentLoaded", () => {
-    applyTheme(localStorage.getItem("urui-theme") || "auto");
+    applyTheme(localStorage.getItem("urdash-theme") || "auto");
     localizeDates(document);
 
-    if (localStorage.getItem("urui-sidebar") === "collapsed") {
+    if (localStorage.getItem("urdash-sidebar") === "collapsed") {
       const shell = document.getElementById("app-shell");
       if (shell) shell.classList.add("sidebar-collapsed");
     }

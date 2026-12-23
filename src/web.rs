@@ -1540,7 +1540,7 @@ async fn client_download_get(
         "application/octet-stream"
     };
     let payload = format!(
-        "UrUI mock download: client={} backup={} path=/{} zip={}\n",
+        "UrDash mock download: client={} backup={} path=/{} zip={}\n",
         client.name, q.backup, clean_path, as_zip
     );
     (

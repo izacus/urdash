@@ -16,7 +16,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use urui::api::v2_5::auth::compute_login_hash;
+use urdash::api::v2_5::auth::compute_login_hash;
 
 pub type RecordedCall = (String, HashMap<String, String>);
 
