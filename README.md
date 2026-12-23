@@ -42,7 +42,23 @@ URUI_TLS_HOSTS="urui.lan,192.168.1.10" \
 ./target/release/urui
 ```
 
-Then open `https://<host>:3000/login` and sign in with your UrBackup credentials.
+Then open `https://<host>:3443/login` (or `http://<host>:3000/login`) and sign in with your UrBackup credentials.
+
+### Run with Docker
+```bash
+docker run -d --name urui \
+  -p 3000:3000 \
+  -p 3443:3443 \
+  -e URBACKUP_URL="https://backup.example.com" \
+  -e URUI_TLS_HOSTS="urui.lan,192.168.1.10" \
+  ghcr.io/<owner>/urui:latest
+```
+
+Or build locally:
+```bash
+docker build -t urui .
+docker run --rm -p 3000:3000 -p 3443:3443 -e URBACKUP_URL="https://backup.example.com" urui
+```
 
 ---
 

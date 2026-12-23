@@ -1,0 +1,7 @@
+target/
+.git/
+.github/
+tests/
+*.md
+.DS_Store
+Thumbs.db
