@@ -23,8 +23,14 @@ where
 {
     let v = Value::deserialize(deserializer)?;
     Ok(match v {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.trim().parse::<i64>().ok(),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.round() as i64)),
+        Value::String(s) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| s.trim().parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| f.round() as i64)),
         _ => None,
     })
 }
@@ -168,11 +174,22 @@ pub struct RawActiveProgress {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawLastActivity {
     pub id: u64,
+    #[serde(default)]
     pub clientid: u64,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub action: u32,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub del: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub image: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub incremental: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub restore: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub resumed: bool,
     #[serde(default)]
     pub details: String,
     #[serde(default, deserialize_with = "de_optional_i64")]
@@ -246,8 +263,12 @@ pub struct RawBrowseEntry {
     pub dir: bool,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub size: i64,
-    #[serde(default, deserialize_with = "de_optional_i64")]
+    #[serde(default, alias = "mod", deserialize_with = "de_optional_i64")]
     pub lm: Option<i64>,
+    #[serde(default, deserialize_with = "de_optional_i64")]
+    pub creat: Option<i64>,
+    #[serde(default, deserialize_with = "de_optional_i64")]
+    pub access: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -261,6 +282,7 @@ pub struct LogsResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawLogSummary {
     pub id: u64,
+    #[serde(default)]
     pub clientid: u64,
     #[serde(default)]
     pub name: String,
@@ -274,11 +296,18 @@ pub struct RawLogSummary {
     pub image: bool,
     #[serde(default, deserialize_with = "de_flexible_bool")]
     pub incremental: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub restore: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub resumed: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawLogDetail {
+    #[serde(default)]
     pub id: u64,
+    #[serde(default)]
+    pub clientname: String,
     #[serde(default)]
     pub data: String,
 }
@@ -322,6 +351,7 @@ pub struct UsageResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawUsageRow {
+    #[serde(default)]
     pub id: u64,
     #[serde(default)]
     pub name: String,

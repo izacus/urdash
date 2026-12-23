@@ -78,10 +78,25 @@ impl UrBackupV25Client {
 }
 
 fn fmt_unix(ts: Option<i64>) -> String {
-    match ts {
-        Some(t) if t > 0 => format!("{t}"),
-        _ => "Never".into(),
-    }
+    let Some(secs) = ts.filter(|&t| t > 0) else {
+        return "Never".into();
+    };
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3600;
+    let min = (rem % 3600) / 60;
+    // Civil date from days since 1970-01-01 (Howard Hinnant algorithm)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{d:02}/{m:02}/{:02} {hour:02}:{min:02}", year % 100)
 }
 
 #[async_trait]
@@ -232,22 +247,52 @@ impl UrBackupApi for UrBackupV25Client {
             .lastacts
             .into_iter()
             .map(|a| {
-                let is_deletion = a.size_bytes < 0 || a.action == 7 || a.action == 8;
-                let is_restore = a.action == 9 || a.action == 10;
+                let is_deletion = a.del || a.size_bytes < 0 || a.action == 7 || a.action == 8;
+                let is_restore = a.restore || a.action == 9 || a.action == 10;
+                let action_label = if a.action > 0 {
+                    action_code_label(a.action).to_string()
+                } else if is_restore {
+                    if a.image { "Image restore".into() } else { "File restore".into() }
+                } else if is_deletion {
+                    match (a.image, a.incremental) {
+                        (false, true) => "Deleting incremental file backup".into(),
+                        (false, false) => "Deleting full file backup".into(),
+                        (true, true) => "Deleting incremental image backup".into(),
+                        (true, false) => "Deleting full image backup".into(),
+                    }
+                } else {
+                    let prefix = if a.resumed { "Resumed " } else { "" };
+                    let kind = match (a.image, a.incremental) {
+                        (false, true) => "incremental file backup",
+                        (false, false) => "full file backup",
+                        (true, true) => "incremental image backup",
+                        (true, false) => "full image backup",
+                    };
+                    let mut s = format!("{prefix}{kind}");
+                    if let Some(first) = s.get_mut(0..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    s
+                };
+                let signed_bytes = if is_deletion && a.size_bytes > 0 {
+                    -a.size_bytes
+                } else {
+                    a.size_bytes
+                };
                 ActivityItem {
                     id: a.id,
                     client_id: a.clientid,
                     client_name: a.name,
-                    action: action_code_label(a.action).into(),
+                    action: action_label,
                     details: if a.details.is_empty() { "—".into() } else { a.details },
                     started_at: fmt_unix(a.backuptime),
                     duration: format!("{} min", a.duration / 60),
                     storage_delta: if is_restore {
                         "—".into()
-                    } else if a.size_bytes > 0 {
-                        format!("+{}", format_bytes(a.size_bytes))
+                    } else if signed_bytes > 0 {
+                        format!("+{}", format_bytes(signed_bytes))
                     } else {
-                        format_bytes(a.size_bytes)
+                        format_bytes(signed_bytes)
                     },
                     is_deletion,
                     is_restore,
@@ -370,7 +415,7 @@ impl UrBackupApi for UrBackupV25Client {
             .into_iter()
             .map(|p| LogLine {
                 level: p.level.into(),
-                time: p.timestamp.to_string(),
+                time: fmt_unix(Some(p.timestamp)),
                 message: p.message,
             })
             .collect())

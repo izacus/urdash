@@ -14,17 +14,23 @@ fn to_hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn md5_hex(input: &[u8]) -> String {
+fn md5_raw(input: &[u8]) -> [u8; 16] {
     let mut hasher = Md5::new();
     hasher.update(input);
-    to_hex_lower(&hasher.finalize())
+    hasher.finalize().into()
+}
+
+fn md5_hex(input: &[u8]) -> String {
+    to_hex_lower(&md5_raw(input))
 }
 
 /// Computes UrBackup 2.5.x's challenge-response login password hash:
-/// 1. `pw_hash = md5(salt + password)` (lowercase hex)
+/// 1. `raw_md5 = md5(salt + password)` (raw 16 bytes)
 /// 2. If `pbkdf2_rounds > 0`:
-///    `pw_hash = pbkdf2_hmac_sha256(pw_hash, salt, pbkdf2_rounds, 32)` (lowercase hex)
-/// 3. `final = md5(rnd + pw_hash)` (lowercase hex)
+///    `pw_hex = pbkdf2_hmac_sha256(raw_md5, salt, pbkdf2_rounds, 32)` (lowercase hex)
+///    Else:
+///    `pw_hex = hex(raw_md5)` (lowercase hex)
+/// 3. `final = md5(rnd + pw_hex)` (lowercase hex)
 pub fn compute_login_hash(
     password: &str,
     salt: &str,
@@ -34,17 +40,19 @@ pub fn compute_login_hash(
     let mut salted = String::with_capacity(salt.len() + password.len());
     salted.push_str(salt);
     salted.push_str(password);
-    let mut pw_hash = md5_hex(salted.as_bytes());
+    let raw_md5 = md5_raw(salted.as_bytes());
 
-    if let Some(rounds) = pbkdf2_rounds.filter(|r| *r > 0) {
+    let pw_hex = if let Some(rounds) = pbkdf2_rounds.filter(|r| *r > 0) {
         let mut dk = [0u8; 32];
-        let _ = pbkdf2::<Hmac<Sha256>>(pw_hash.as_bytes(), salt.as_bytes(), rounds, &mut dk);
-        pw_hash = to_hex_lower(&dk);
-    }
+        let _ = pbkdf2::<Hmac<Sha256>>(&raw_md5, salt.as_bytes(), rounds, &mut dk);
+        to_hex_lower(&dk)
+    } else {
+        to_hex_lower(&raw_md5)
+    };
 
-    let mut challenge = String::with_capacity(rnd.len() + pw_hash.len());
+    let mut challenge = String::with_capacity(rnd.len() + pw_hex.len());
     challenge.push_str(rnd);
-    challenge.push_str(&pw_hash);
+    challenge.push_str(&pw_hex);
     md5_hex(challenge.as_bytes())
 }
 
@@ -60,14 +68,13 @@ mod tests {
         assert_eq!(h1.len(), 32);
         assert!(h1.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
 
-        // Independent check: md5("r99" + md5("s0ltsecret"))
         let inner = md5_hex(b"s0ltsecret");
         let expected = md5_hex(format!("r99{inner}").as_bytes());
         assert_eq!(h1, expected);
     }
 
     #[test]
-    fn computes_pbkdf2_sha256_challenge_hash() {
+    fn computes_pbkdf2_sha256_challenge_hash_from_raw_md5() {
         let h_pbkdf2 = compute_login_hash("secret", "s0lt", "r99", Some(1000));
         let h_legacy = compute_login_hash("secret", "s0lt", "r99", None);
         assert_ne!(h_pbkdf2, h_legacy);

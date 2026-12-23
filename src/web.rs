@@ -478,7 +478,7 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
     let (active_jobs, activities) = progress_res.unwrap_or_default();
     let usage_rows = usage_res.unwrap_or_default();
     let storage_series_day = graph_res.unwrap_or_default();
-    let logs = logs_res.unwrap_or_default();
+    let mut logs = logs_res.unwrap_or_default();
 
     let total_bytes: u64 = usage_rows
         .iter()
@@ -487,8 +487,20 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
     let total_gb = total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
 
     let mut clients = status.clients;
+    // Resolve client_id on live logs (UrBackup's a=logs omits clientid and sends name)
+    for l in &mut logs {
+        if l.client_id == 0 {
+            if let Some(c) = clients.iter().find(|c| c.name == l.client_name) {
+                l.client_id = c.id;
+            }
+        }
+    }
+
     for c in &mut clients {
-        if let Some(u) = usage_rows.iter().find(|u| u.client_id == c.id) {
+        if let Some(u) = usage_rows
+            .iter()
+            .find(|u| (u.client_id != 0 && u.client_id == c.id) || u.name == c.name)
+        {
             c.file_storage_bytes = u.file_bytes.max(0) as u64;
             c.file_storage_human = api::v2_5::dto::format_bytes(u.file_bytes);
             c.image_storage_bytes = u.image_bytes.max(0) as u64;
