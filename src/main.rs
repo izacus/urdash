@@ -755,16 +755,33 @@ async fn not_found(State(store): State<Arc<MockStore>>) -> Response {
         .into_response()
 }
 
-async fn static_handler(Path(path): Path<String>) -> Response {
+async fn static_handler(
+    Path(path): Path<String>,
+    req_headers: axum::http::HeaderMap,
+) -> Response {
     match StaticAssets::get(&path) {
         Some(content) => {
             let mime = mime_guess::from_path(&path).first_or_octet_stream();
             let hash = content.metadata.sha256_hash();
             let etag = format!("\"{:02x}{:02x}{:02x}{:02x}\"", hash[0], hash[1], hash[2], hash[3]);
+            if req_headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+                == Some(etag.as_str())
+            {
+                return (
+                    StatusCode::NOT_MODIFIED,
+                    [
+                        (header::CACHE_CONTROL, "no-cache".to_string()),
+                        (header::ETAG, etag),
+                    ],
+                )
+                    .into_response();
+            }
             (
                 [
                     (header::CONTENT_TYPE, mime.as_ref().to_string()),
-                    (header::CACHE_CONTROL, "public, max-age=3600".to_string()),
+                    (header::CACHE_CONTROL, "no-cache".to_string()),
                     (header::ETAG, etag),
                 ],
                 content.data,
@@ -947,8 +964,22 @@ mod tests {
 
         let (st_status, headers, js) = get_page("/static/js/core.js").await;
         assert_eq!(st_status, StatusCode::OK);
-        assert!(headers.contains_key(header::ETAG));
-        assert!(headers.contains_key(header::CACHE_CONTROL));
+        let etag = headers.get(header::ETAG).unwrap().to_str().unwrap().to_string();
+        assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-cache");
         assert!(js.contains("UrUICore"));
+
+        // Verify ETag revalidation returns 304 Not Modified
+        let app = build_app(Arc::new(MockStore::from_backup_virag_si()));
+        let res304 = app
+            .oneshot(
+                Request::builder()
+                    .uri("/static/js/core.js")
+                    .header(header::IF_NONE_MATCH, etag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res304.status(), StatusCode::NOT_MODIFIED);
     }
 }
