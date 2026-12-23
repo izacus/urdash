@@ -106,3 +106,23 @@ async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
     );
     assert_eq!(recorded[2].1.get("restore_file").map(|s| s.as_str()), Some("true"));
 }
+
+#[tokio::test]
+async fn logs_requests_all_levels_and_formats_european_timestamps() {
+    let fake = FakeUrBackup::spawn("hunter2").await;
+    let client = UrBackupV25Client::new(&fake.base_url);
+
+    let logs = client.logs("live_ses_ok", None).await.unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].action, "Incremental file backup");
+    // European DD.MM.YYYY HH:MM server-side fallback format
+    assert!(
+        logs[0].backup_time.contains('.') && logs[0].backup_time.contains(':'),
+        "expected European DD.MM.YYYY HH:MM format, got {}",
+        logs[0].backup_time
+    );
+
+    let recorded = fake.calls.lock().unwrap();
+    let call = recorded.iter().find(|(a, _)| a == "logs").unwrap();
+    assert_eq!(call.1.get("ll").map(|s| s.as_str()), Some("0"));
+}

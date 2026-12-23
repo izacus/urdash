@@ -555,3 +555,74 @@ use urui::web::{build_app, parse_env_bool, AppState};
             .unwrap()
             .contains("Max-Age=0"));
     }
+
+    #[tokio::test]
+    async fn dashboard_only_warns_on_failed_backup_and_renders_live_poll_and_data_ts() {
+        // FakeUrBackup returns LiveCharon with file_ok=1 AND 1 non-fatal log error
+        let fake = FakeUrBackup::spawn("topsecret").await;
+        let api = create_client_with_options(
+            fake.base_url.clone(),
+            ServerApiVersion::V2_5,
+            ClientOptions::default(),
+        );
+        let state = Arc::new(AppState::configure(Some(api), 1800, false));
+        let app = build_app(state);
+
+        let r_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=topsecret"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = r_login
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let r_dash = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let dash = String::from_utf8_lossy(
+            &r_dash.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        // Backup Health must stay All OK when file_ok == true despite non-fatal log errors
+        assert!(dash.contains("All OK"));
+        assert!(!dash.contains("Backup failed"));
+        // Live polling & browser-locale data-ts attributes present
+        assert!(dash.contains("id=\"dashboard-live\""));
+        assert!(dash.contains("data-live-poll=\"/\""));
+        assert!(dash.contains("data-ts=\""));
+
+        // Activities also exposes live polling & data-ts
+        let (_, _, act_html) = get_page("/activities").await;
+        assert!(act_html.contains("id=\"activities-live\""));
+        assert!(act_html.contains("data-live-poll=\"/activities\""));
+        assert!(act_html.contains("data-ts=\""));
+
+        // Client detail & logs expose data-ts and clean tab titles without (N) counts
+        let (_, _, cli_html) = get_page("/clients/3").await;
+        assert!(cli_html.contains("data-ts=\""));
+        assert!(!cli_html.contains("Activities ("));
+        assert!(!cli_html.contains("Logs ("));
+    }

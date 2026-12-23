@@ -204,4 +204,11 @@ test("formatLocaleDateTime formats European fallback and browser locales cleanly
 
   assert.equal(Core.formatLocaleDateTime("Never", "de-DE", "UTC"), "Never");
   assert.equal(Core.formatLocaleDateTime("—", "de-DE", "UTC"), "—");
+
+  // Unix seconds & milliseconds parsing
+  const fromUnixSec = Core.formatLocaleDateTime("1700000000", "de-DE", "UTC");
+  assert.match(fromUnixSec, /14\.11\.2023.*22:13/);
+  const fromUnixMs = Core.formatLocaleDateTime("1700000000000", "de-DE", "UTC");
+  assert.match(fromUnixMs, /14\.11\.2023.*22:13/);
+  assert.equal(Core.parseUrBackupDate("not-a-date"), null);
 });
