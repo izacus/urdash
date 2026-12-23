@@ -9,30 +9,36 @@
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --bg: #f5f6f8;
+  /* UrBackup Brand Palette */
+  --urbackup-blue: #1776B6;
+  --urbackup-blue-light: #4BA8E6;
+  --urbackup-gold: #DF9F47;
+  --urbackup-rust: #A74F17;
+
+  --bg: #f4f6f8;
   --bg-elevated: #ffffff;
-  --bg-subtle: #eef0f4;
-  --bg-hover: color-mix(in oklab, var(--text) 4%, transparent);
-  --border: #dfe3ea;
-  --border-strong: #c4cad6;
+  --bg-subtle: #ecf0f5;
+  --bg-hover: color-mix(in oklab, var(--urbackup-blue) 5%, transparent);
+  --border: #dce3eb;
+  --border-strong: #c0cbd8;
 
-  --text: #11141a;
-  --text-muted: #4b5563;
-  --text-faint: #5c6575;
+  --text: #101822;
+  --text-muted: #475569;
+  --text-faint: #58667a;
 
-  --accent: #2563eb;
-  --accent-btn: #1d4ed8;
-  --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
-  --accent-border: color-mix(in oklab, var(--accent) 32%, transparent);
+  --accent: var(--urbackup-blue);
+  --accent-btn: var(--urbackup-blue);
+  --accent-soft: color-mix(in oklab, var(--urbackup-blue) 12%, transparent);
+  --accent-border: color-mix(in oklab, var(--urbackup-blue) 34%, transparent);
 
   --ok: #15803d;
   --ok-soft: color-mix(in oklab, #16a34a 12%, transparent);
-  --warn: #b45309;
-  --warn-soft: color-mix(in oklab, #d97706 14%, transparent);
+  --warn: var(--urbackup-rust);
+  --warn-soft: color-mix(in oklab, var(--urbackup-gold) 22%, transparent);
   --err: #b91c1c;
   --err-soft: color-mix(in oklab, #dc2626 12%, transparent);
-  --info: #0369a1;
-  --info-soft: color-mix(in oklab, #0284c7 12%, transparent);
+  --info: var(--urbackup-blue);
+  --info-soft: color-mix(in oklab, var(--urbackup-blue) 12%, transparent);
 
   --radius-sm: 6px;
   --radius: 10px;
@@ -40,71 +46,71 @@
   --sidebar-w: 232px;
   --sidebar-collapsed-w: 62px;
   --topbar-h: 54px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.14);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 34, 0.05);
+  --shadow-md: 0 10px 30px rgba(16, 24, 34, 0.14);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0c0f14;
-  --bg-elevated: #12161e;
-  --bg-subtle: #181d27;
-  --bg-hover: color-mix(in oklab, #ffffff 5%, transparent);
-  --border: #232a38;
-  --border-strong: #353f52;
+  --bg: #0b1016;
+  --bg-elevated: #111822;
+  --bg-subtle: #17202d;
+  --bg-hover: color-mix(in oklab, var(--urbackup-blue-light) 8%, transparent);
+  --border: #222f40;
+  --border-strong: #32445b;
 
-  --text: #edf1f7;
-  --text-muted: #9aa6ba;
-  --text-faint: #8b97ab;
+  --text: #edf2f8;
+  --text-muted: #98a9be;
+  --text-faint: #8699b0;
 
-  --accent: #60a5fa;
-  --accent-btn: #2563eb;
-  --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
-  --accent-border: color-mix(in oklab, var(--accent) 38%, transparent);
+  --accent: var(--urbackup-blue-light);
+  --accent-btn: var(--urbackup-blue);
+  --accent-soft: color-mix(in oklab, var(--urbackup-blue-light) 16%, transparent);
+  --accent-border: color-mix(in oklab, var(--urbackup-blue-light) 38%, transparent);
 
   --ok: #4ade80;
   --ok-soft: color-mix(in oklab, #22c55e 14%, transparent);
-  --warn: #fbbf24;
-  --warn-soft: color-mix(in oklab, #f59e0b 15%, transparent);
+  --warn: var(--urbackup-gold);
+  --warn-soft: color-mix(in oklab, var(--urbackup-gold) 18%, transparent);
   --err: #f87171;
   --err-soft: color-mix(in oklab, #ef4444 15%, transparent);
-  --info: #38bdf8;
-  --info-soft: color-mix(in oklab, #0ea5e9 15%, transparent);
+  --info: var(--urbackup-blue-light);
+  --info-soft: color-mix(in oklab, var(--urbackup-blue-light) 15%, transparent);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 14px 40px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 14px 40px rgba(0, 0, 0, 0.58);
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] {
     color-scheme: dark;
-    --bg: #0c0f14;
-    --bg-elevated: #12161e;
-    --bg-subtle: #181d27;
-    --bg-hover: color-mix(in oklab, #ffffff 5%, transparent);
-    --border: #232a38;
-    --border-strong: #353f52;
+    --bg: #0b1016;
+    --bg-elevated: #111822;
+    --bg-subtle: #17202d;
+    --bg-hover: color-mix(in oklab, var(--urbackup-blue-light) 8%, transparent);
+    --border: #222f40;
+    --border-strong: #32445b;
 
-    --text: #edf1f7;
-    --text-muted: #9aa6ba;
-    --text-faint: #8b97ab;
+    --text: #edf2f8;
+    --text-muted: #98a9be;
+    --text-faint: #8699b0;
 
-    --accent: #60a5fa;
-    --accent-btn: #2563eb;
-    --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
-    --accent-border: color-mix(in oklab, var(--accent) 38%, transparent);
+    --accent: var(--urbackup-blue-light);
+    --accent-btn: var(--urbackup-blue);
+    --accent-soft: color-mix(in oklab, var(--urbackup-blue-light) 16%, transparent);
+    --accent-border: color-mix(in oklab, var(--urbackup-blue-light) 38%, transparent);
 
     --ok: #4ade80;
     --ok-soft: color-mix(in oklab, #22c55e 14%, transparent);
-    --warn: #fbbf24;
-    --warn-soft: color-mix(in oklab, #f59e0b 15%, transparent);
+    --warn: var(--urbackup-gold);
+    --warn-soft: color-mix(in oklab, var(--urbackup-gold) 18%, transparent);
     --err: #f87171;
     --err-soft: color-mix(in oklab, #ef4444 15%, transparent);
-    --info: #38bdf8;
-    --info-soft: color-mix(in oklab, #0ea5e9 15%, transparent);
+    --info: var(--urbackup-blue-light);
+    --info-soft: color-mix(in oklab, var(--urbackup-blue-light) 15%, transparent);
 
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-    --shadow-md: 0 14px 40px rgba(0, 0, 0, 0.55);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 14px 40px rgba(0, 0, 0, 0.58);
   }
 }
 
@@ -189,7 +195,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: var(--accent-btn);
+  background: linear-gradient(135deg, var(--urbackup-blue), color-mix(in oklab, var(--urbackup-blue) 74%, #000));
+  border-bottom: 2px solid var(--urbackup-gold);
   color: #fff;
   display: grid;
   place-items: center;
