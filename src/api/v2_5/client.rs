@@ -3,10 +3,10 @@
 use super::auth::compute_login_hash;
 use super::dto::*;
 use crate::api::{
-    ApiError, AuthSession, BackupTriggerKind, ClientOptions, ClientUsage, ServerApiVersion,
-    ServerHealth, SettingsScope, StatusSnapshot, UrBackupApi,
+    ApiError, AuthSession, BackupTriggerKind, ClientOptions, ClientUsage, RestoreTarget,
+    ServerApiVersion, ServerHealth, SettingsScope, StatusSnapshot, UrBackupApi,
 };
-use crate::mock::encode_uri_component;
+use crate::mock::{encode_uri_component, sanitize_path};
 use crate::models::*;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -495,6 +495,28 @@ impl UrBackupApi for UrBackupV25Client {
         let _: Value = self.rpc_post("status", Some(ses), req).await?;
         Ok(())
     }
+
+    async fn start_restore(&self, ses: &str, target: &RestoreTarget) -> Result<(), ApiError> {
+        let clean_path = sanitize_path(&target.path);
+        let mut req = Map::new();
+        req.insert("clientid".into(), json!(target.client_id));
+        req.insert("backupid".into(), json!(target.backup_id));
+        req.insert("path".into(), json!(clean_path));
+        req.insert("restore_file".into(), json!(!target.is_dir));
+        let _: Value = self.rpc_post("start_restore", Some(ses), req).await?;
+        Ok(())
+    }
+
+    fn build_download_url(&self, ses: &str, target: &RestoreTarget, as_zip: bool) -> String {
+        let clean_path = sanitize_path(&target.path);
+        let enc_path = encode_uri_component(&clean_path);
+        let enc_ses = encode_uri_component(ses);
+        let zip_param = if as_zip { "&zip=1" } else { "" };
+        format!(
+            "{}/x?a=download&clientid={}&backupid={}&path={}{zip_param}&ses={enc_ses}",
+            self.base_url, target.client_id, target.backup_id, enc_path
+        )
+    }
 }
 
 #[cfg(test)]
@@ -547,6 +569,12 @@ mod tests {
                         "settings" => Json(json!({
                             "settings": { "backupfolder": "/backups", "max_sim_backups": "2" }
                         })),
+                        "start_restore" => {
+                            if body.get("ses").and_then(|v| v.as_str()) != Some("ses_authed_99") {
+                                return Json(json!({ "error": 1 }));
+                            }
+                            Json(json!({ "ok": true }))
+                        }
                         _ => Json(json!({ "ok": true })),
                     }
                 }
@@ -599,5 +627,59 @@ mod tests {
         assert_eq!(last.1["t_clientid"], 1);
         assert_eq!(last.1["exclude_files"], "*/node_modules/*;*.tmp");
         assert_eq!(last.1["max_sim_backups"], "4");
+    }
+
+    #[tokio::test]
+    async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
+        let (base_url, calls) = spawn_fake_urbackup().await;
+        let client = UrBackupV25Client::new(&base_url);
+
+        // 1. Top-level folder restore & ZIP URL
+        let top_dir = RestoreTarget {
+            client_id: 3,
+            backup_id: 50,
+            path: "dietpi_boot".into(),
+            is_dir: true,
+        };
+        let top_zip = client.build_download_url("ses_authed_99", &top_dir, true);
+        assert!(top_zip.contains("a=download&clientid=3&backupid=50&path=dietpi_boot&zip=1&ses=ses_authed_99"));
+        client.start_restore("ses_authed_99", &top_dir).await.unwrap();
+
+        // 2. Sub-level folder restore & ZIP URL
+        let sub_dir = RestoreTarget {
+            client_id: 3,
+            backup_id: 50,
+            path: "dietpi_boot/func".into(),
+            is_dir: true,
+        };
+        let sub_zip = client.build_download_url("ses_authed_99", &sub_dir, true);
+        assert!(sub_zip.contains("path=dietpi_boot/func&zip=1"));
+        client.start_restore("ses_authed_99", &sub_dir).await.unwrap();
+
+        // 3. Individual file restore & direct download URL (plus spaces/special chars)
+        let file = RestoreTarget {
+            client_id: 1,
+            backup_id: 41,
+            path: "Users/My Docs/report & notes.md".into(),
+            is_dir: false,
+        };
+        let file_url = client.build_download_url("ses_authed_99", &file, false);
+        assert!(file_url.contains("path=Users/My%20Docs/report%20%26%20notes.md&ses=ses_authed_99"));
+        assert!(!file_url.contains("zip=1"));
+        client.start_restore("ses_authed_99", &file).await.unwrap();
+
+        // 4. Expired session returns SessionExpired
+        let exp = client.start_restore("expired_ses", &file).await;
+        assert_eq!(exp.unwrap_err(), ApiError::SessionExpired);
+
+        // Verify exact upstream RPC payloads recorded
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded[0].0, "start_restore");
+        assert_eq!(recorded[0].1["path"], "dietpi_boot");
+        assert_eq!(recorded[0].1["restore_file"], false);
+        assert_eq!(recorded[1].1["path"], "dietpi_boot/func");
+        assert_eq!(recorded[1].1["restore_file"], false);
+        assert_eq!(recorded[2].1["path"], "Users/My Docs/report & notes.md");
+        assert_eq!(recorded[2].1["restore_file"], true);
     }
 }

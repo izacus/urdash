@@ -126,6 +126,18 @@
     };
   }
 
+  function buildSnapshotSwitchUrl(clientId, backupId, currentPath) {
+    const cid = String(clientId == null ? "" : clientId).trim();
+    const bid = String(backupId == null ? "" : backupId).trim();
+    if (!/^\d+$/.test(cid) || !/^\d+$/.test(bid)) return null;
+    const clean = String(currentPath || "")
+      .split("/")
+      .filter((s) => s && s !== "." && s !== ".." && !s.includes("\\"))
+      .join("/");
+    const base = `/clients/${cid}?tab=backups&backup=${bid}`;
+    return clean ? `${base}&path=${encodeURIComponent(clean)}` : base;
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -142,5 +154,6 @@
     shouldNavigateRowClick,
     matchTableRows,
     computeOverrideToggle,
+    buildSnapshotSwitchUrl,
   };
 });

@@ -376,6 +376,17 @@
       });
     });
 
+    document.querySelectorAll("[data-snapshot-switcher]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const cid = sel.getAttribute("data-client-id");
+        const path = sel.getAttribute("data-current-path") || "";
+        const url = Core.buildSnapshotSwitchUrl(cid, sel.value, path);
+        if (url && Core.isSafeInternalUrl(url)) {
+          window.location.href = url;
+        }
+      });
+    });
+
     const newClientInput = document.getElementById("new-client-name");
     if (newClientInput) {
       const updateInstallers = () => {

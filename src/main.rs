@@ -6,7 +6,10 @@ mod models;
 mod session;
 mod tls;
 
-use api::{create_client_with_options, ClientOptions, ServerApiVersion, SettingsScope, UrBackupApi};
+use api::{
+    create_client_with_options, ClientOptions, RestoreTarget, ServerApiVersion, SettingsScope,
+    UrBackupApi,
+};
 use askama::Template;
 use axum::{
     extract::{Form, Path, Query, Request, State},
@@ -177,6 +180,9 @@ struct ClientDetailTemplate<'a> {
     client_activities: Vec<ActivityItem>,
     client_logs: Vec<LogSummary>,
     selected_backup_id: u64,
+    current_path: String,
+    current_encoded_path: String,
+    restore_banner: String,
     breadcrumbs: Vec<Breadcrumb>,
     files: Vec<FileEntry>,
     client_storage_svg: String,
@@ -279,6 +285,22 @@ struct ClientDetailQuery {
     tab: Option<String>,
     backup: Option<u64>,
     path: Option<String>,
+    restore: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RestoreForm {
+    backup_id: u64,
+    path: Option<String>,
+    is_dir: Option<String>,
+    mode: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DownloadQuery {
+    backup: u64,
+    path: Option<String>,
+    zip: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -537,6 +559,20 @@ async fn client_detail(
         .unwrap_or(0);
 
     let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
+    let current_encoded_path = encode_uri_component(&clean_path);
+    let restore_banner = match q.restore.as_deref() {
+        Some("ok") => format!(
+            "Restore to original destination queued on {} for snapshot #{selected_backup_id} (/{clean_path}).",
+            client.name
+        ),
+        Some("mock") => format!(
+            "Mock mode: Restore to original destination simulated on {} for snapshot #{selected_backup_id} (/{clean_path}). Set URBACKUP_URL to push real restores.",
+            client.name
+        ),
+        Some("auth") => "Sign in at /login first to start a restore on the live UrBackup server.".into(),
+        Some("err") => "Failed to start restore on UrBackup server.".into(),
+        _ => String::new(),
+    };
     let breadcrumbs = build_breadcrumbs(&clean_path);
     let files = store.files_for_client_path(client, &clean_path);
     let client_series = store.client_storage_series(client);
@@ -555,12 +591,174 @@ async fn client_detail(
         client_activities,
         client_logs,
         selected_backup_id,
+        current_path: clean_path,
+        current_encoded_path,
+        restore_banner,
         breadcrumbs,
         files,
         client_storage_svg,
         setting_sections,
     })
     .into_response()
+}
+
+fn safe_download_filename(client_name: &str, backup_id: u64, clean_path: &str, as_zip: bool) -> String {
+    let base = clean_path
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(client_name);
+    let sanitized: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if as_zip {
+        format!("{sanitized}_backup_{backup_id}.zip")
+    } else {
+        sanitized
+    }
+}
+
+async fn client_restore_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<u64>,
+    headers: HeaderMap,
+    Form(form): Form<RestoreForm>,
+) -> Response {
+    let store = &state.mock;
+    let Some(client) = store.client_by_id(id) else {
+        return (StatusCode::NOT_FOUND, "Client not found").into_response();
+    };
+    let snapshot_belongs = store
+        .snapshots
+        .iter()
+        .any(|s| s.id == form.backup_id && s.client_id == id);
+    if !snapshot_belongs {
+        return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
+    }
+
+    let clean_path = sanitize_path(form.path.as_deref().unwrap_or(""));
+    let enc_path = encode_uri_component(&clean_path);
+    let mode = form.mode.as_deref().unwrap_or("original");
+
+    if mode == "zip" {
+        return Redirect::to(&format!(
+            "/clients/{id}/download?backup={}&path={enc_path}&zip=1",
+            form.backup_id
+        ))
+        .into_response();
+    }
+
+    if !client.online {
+        return (
+            StatusCode::CONFLICT,
+            "Client is offline — cannot push restore to original destination; download as .ZIP instead",
+        )
+            .into_response();
+    }
+
+    let is_dir = form.is_dir.as_deref() != Some("false");
+    let target = RestoreTarget {
+        client_id: id,
+        backup_id: form.backup_id,
+        path: clean_path.clone(),
+        is_dir,
+    };
+
+    let redirect_base = format!(
+        "/clients/{id}?tab=backups&backup={}&path={enc_path}&restore=",
+        form.backup_id
+    );
+
+    let Some(api) = &state.api else {
+        return Redirect::to(&format!("{redirect_base}mock")).into_response();
+    };
+
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to(&format!("{redirect_base}auth")).into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to(&format!("{redirect_base}auth")).into_response();
+    };
+
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.start_restore(&session.ses, &target).await {
+        Ok(()) => Redirect::to(&format!("{redirect_base}ok")).into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to(&format!("{redirect_base}err")).into_response(),
+    }
+}
+
+async fn client_download_get(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<u64>,
+    headers: HeaderMap,
+    Query(q): Query<DownloadQuery>,
+) -> Response {
+    let store = &state.mock;
+    let Some(client) = store.client_by_id(id) else {
+        return (StatusCode::NOT_FOUND, "Client not found").into_response();
+    };
+    let snapshot_belongs = store
+        .snapshots
+        .iter()
+        .any(|s| s.id == q.backup && s.client_id == id);
+    if !snapshot_belongs {
+        return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
+    }
+
+    let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
+    let as_zip = q.zip.unwrap_or(1) != 0;
+
+    if let Some(api) = &state.api {
+        let Some(session) =
+            extract_cookie(&headers, COOKIE_NAME).and_then(|cid| state.sessions.get(&cid))
+        else {
+            return Redirect::to("/login").into_response();
+        };
+        let target = RestoreTarget {
+            client_id: id,
+            backup_id: q.backup,
+            path: clean_path,
+            is_dir: as_zip,
+        };
+        let url = api.build_download_url(&session.ses, &target, as_zip);
+        return Redirect::temporary(&url).into_response();
+    }
+
+    let filename = safe_download_filename(&client.name, q.backup, &clean_path, as_zip);
+    let content_type = if as_zip {
+        "application/zip"
+    } else {
+        "application/octet-stream"
+    };
+    let payload = format!(
+        "UrUI mock download: client={} backup={} path=/{} zip={}\n",
+        client.name, q.backup, clean_path, as_zip
+    );
+    (
+        [
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        payload,
+    )
+        .into_response()
 }
 
 async fn activities(State(state): State<Arc<AppState>>) -> Response {
@@ -1018,6 +1216,8 @@ fn build_app(state: Arc<AppState>) -> Router {
         .route("/clients", get(clients))
         .route("/clients/add", get(add_client))
         .route("/clients/{id}", get(client_detail))
+        .route("/clients/{id}/restore", post(client_restore_post))
+        .route("/clients/{id}/download", get(client_download_get))
         .route("/activities", get(activities))
         .route("/logs", get(logs))
         .route("/logs/inspector", get(logs_inspector))
@@ -1168,8 +1368,8 @@ mod tests {
     async fn prevents_cross_client_backup_idor_and_path_traversal_xss() {
         // Snapshot #50 belongs to DietPi (3), NOT Charon (1)
         let (_, _, body) = get_page("/clients/1?tab=backups&backup=50").await;
-        assert!(!body.contains("Snapshot #50"));
-        assert!(body.contains("Snapshot #41"));
+        assert!(!body.contains("value=\"50\""));
+        assert!(body.contains("value=\"41\" selected"));
 
         // Path traversal + XSS attempt in ?path=
         let (_, _, xss_body) =
@@ -1260,6 +1460,114 @@ mod tests {
             ClientOptions { insecure_tls: true },
         );
         assert_eq!(c.base_url(), "https://backup.local:55414");
+    }
+
+    #[tokio::test]
+    async fn restore_suite_covers_top_folder_subfolder_file_zip_and_original_destination() {
+        // 1. UI exposes snapshot history switcher + both .ZIP and Restore to Client at every level
+        let (st, _, html) = get_page("/clients/3?tab=backups&backup=43&path=dietpi_boot").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(html.contains("data-snapshot-switcher"));
+        assert!(html.contains("Download .ZIP"));
+        assert!(html.contains("Restore to Client"));
+        assert!(html.contains("dietpi_boot/func"));
+        assert!(html.contains("dietpi-config"));
+
+        // Helper for POST form submission
+        let post_restore = |uri: &str, body: &str| {
+            let uri = uri.to_string();
+            let body = body.to_string();
+            async move {
+                let app = build_app(Arc::new(AppState::mock_only()));
+                let res = app
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri(uri)
+                            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let loc = res
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                (status, loc)
+            }
+        };
+
+        // 2. Restore whole top-level folder (original destination + .ZIP)
+        let (s_top, loc_top) =
+            post_restore("/clients/3/restore", "backup_id=50&path=dietpi_boot&is_dir=true&mode=original").await;
+        assert_eq!(s_top, StatusCode::SEE_OTHER);
+        assert!(loc_top.contains("backup=50&path=dietpi_boot&restore=mock"));
+
+        let (s_top_zip, hdrs_top_zip, _) =
+            get_page("/clients/3/download?backup=50&path=dietpi_boot&zip=1").await;
+        assert_eq!(s_top_zip, StatusCode::OK);
+        assert_eq!(hdrs_top_zip.get(header::CONTENT_TYPE).unwrap(), "application/zip");
+        assert!(hdrs_top_zip
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("dietpi_boot_backup_50.zip"));
+
+        // 3. Restore sub-level folder (original destination + .ZIP)
+        let (s_sub, loc_sub) =
+            post_restore("/clients/3/restore", "backup_id=43&path=dietpi_boot/func&is_dir=true&mode=original").await;
+        assert_eq!(s_sub, StatusCode::SEE_OTHER);
+        assert!(loc_sub.contains("backup=43&path=dietpi_boot/func&restore=mock"));
+
+        let (s_sub_zip, hdrs_sub_zip, _) =
+            get_page("/clients/3/download?backup=43&path=dietpi_boot/func&zip=1").await;
+        assert_eq!(s_sub_zip, StatusCode::OK);
+        assert!(hdrs_sub_zip
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("func_backup_43.zip"));
+
+        // 4. Restore individual file (original destination + direct file download + .ZIP)
+        let (s_file, loc_file) = post_restore(
+            "/clients/3/restore",
+            "backup_id=50&path=dietpi_boot/dietpi-config&is_dir=false&mode=original",
+        )
+        .await;
+        assert_eq!(s_file, StatusCode::SEE_OTHER);
+        assert!(loc_file.contains("path=dietpi_boot/dietpi-config&restore=mock"));
+
+        let (s_raw, hdrs_raw, _) =
+            get_page("/clients/3/download?backup=50&path=dietpi_boot/dietpi-config&zip=0").await;
+        assert_eq!(s_raw, StatusCode::OK);
+        assert_eq!(hdrs_raw.get(header::CONTENT_TYPE).unwrap(), "application/octet-stream");
+        assert!(hdrs_raw
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("filename=\"dietpi-config\""));
+
+        // 5. Offline client (Tartarus #2): push-restore rejected (409), .ZIP download still allowed (200)
+        let (s_off, _) =
+            post_restore("/clients/2/restore", "backup_id=56&path=Users&is_dir=true&mode=original").await;
+        assert_eq!(s_off, StatusCode::CONFLICT);
+        let (s_off_zip, _, _) = get_page("/clients/2/download?backup=56&path=Users&zip=1").await;
+        assert_eq!(s_off_zip, StatusCode::OK);
+
+        // 6. Cross-client backup IDOR blocked (Charon #1 cannot restore DietPi's snapshot #50)
+        let (s_idor_post, _) =
+            post_restore("/clients/1/restore", "backup_id=50&path=dietpi_boot&is_dir=true&mode=original").await;
+        assert_eq!(s_idor_post, StatusCode::NOT_FOUND);
+        let (s_idor_get, _, _) =
+            get_page("/clients/1/download?backup=50&path=dietpi_boot&zip=1").await;
+        assert_eq!(s_idor_get, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

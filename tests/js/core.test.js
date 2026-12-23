@@ -139,3 +139,20 @@ test("computeOverrideToggle locks/unlocks fields and restores inherited value on
   assert.equal(resetToServer.badgeKind, "neutral");
   assert.equal(resetToServer.restoreValue, "24 hours");
 });
+
+test("buildSnapshotSwitchUrl preserves folder path and blocks traversal/invalid IDs", () => {
+  assert.equal(
+    Core.buildSnapshotSwitchUrl(3, 43, "dietpi_boot/func"),
+    "/clients/3?tab=backups&backup=43&path=dietpi_boot%2Ffunc"
+  );
+  assert.equal(
+    Core.buildSnapshotSwitchUrl("3", "50", ""),
+    "/clients/3?tab=backups&backup=50"
+  );
+  assert.equal(
+    Core.buildSnapshotSwitchUrl(3, 50, "../../dietpi_boot/./func"),
+    "/clients/3?tab=backups&backup=50&path=dietpi_boot%2Ffunc"
+  );
+  assert.equal(Core.buildSnapshotSwitchUrl("bad", 50, "etc"), null);
+  assert.equal(Core.buildSnapshotSwitchUrl(3, "50&evil=1", "etc"), null);
+});

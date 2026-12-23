@@ -102,6 +102,20 @@ pub enum BackupTriggerKind {
     FullImage,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreTarget {
+    pub client_id: u64,
+    pub backup_id: u64,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreMode {
+    DownloadZip,
+    OriginalDestination,
+}
+
 #[async_trait]
 pub trait UrBackupApi: Send + Sync {
     fn version(&self) -> ServerApiVersion;
@@ -148,6 +162,8 @@ pub trait UrBackupApi: Send + Sync {
     async fn stop_backup(&self, ses: &str, client_id: u64, job_id: u64) -> Result<(), ApiError>;
     async fn add_client(&self, ses: &str, name: &str) -> Result<(), ApiError>;
     async fn add_extra_client(&self, ses: &str, host_or_ip: &str) -> Result<(), ApiError>;
+    async fn start_restore(&self, ses: &str, target: &RestoreTarget) -> Result<(), ApiError>;
+    fn build_download_url(&self, ses: &str, target: &RestoreTarget, as_zip: bool) -> String;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

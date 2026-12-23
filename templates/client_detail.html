@@ -134,18 +134,51 @@
   </div>
 
 {% else if active_tab == "backups" %}
+  {% if !restore_banner.is_empty() %}
+  <div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+    {{ restore_banner }}
+  </div>
+  {% endif %}
+
   <div class="grid-main-side">
     <div class="card">
       <div class="card-header">
-        <h2 class="card-title">
-          File Browser
-          {% if selected_backup_id > 0 %}
-            <span class="badge badge-accent mono">Snapshot #{{ selected_backup_id }}</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h2 class="card-title">File Browser</h2>
+          {% if !client_snapshots.is_empty() %}
+          <select
+            class="select mono"
+            style="font-size:12px;padding:4px 8px"
+            aria-label="Select backup snapshot history"
+            data-snapshot-switcher
+            data-client-id="{{ client.id }}"
+            data-current-path="{{ current_path }}"
+          >
+            {% for s in client_snapshots %}
+            <option value="{{ s.id }}" {% if selected_backup_id == s.id %}selected{% endif %}>
+              {{ s.backup_time }} · #{{ s.id }} ({% if s.incremental %}Incr{% else %}Full{% endif %} · {{ s.size_human }})
+            </option>
+            {% endfor %}
+          </select>
           {% endif %}
-        </h2>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button type="button" class="btn btn-sm" data-toast="Mock: Streaming folder ZIP download for snapshot #{{ selected_backup_id }}">Download ZIP</button>
-          <button type="button" class="btn btn-sm btn-primary" {% if !client.online %}disabled title="Client is offline"{% endif %} data-toast="Mock: Queued folder restore to {{ client.name }}">Restore Folder</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <a
+            href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ current_encoded_path }}&amp;zip=1"
+            class="btn btn-sm"
+            title="Download current folder as .ZIP archive"
+          >Download .ZIP</a>
+          <form method="post" action="/clients/{{ client.id }}/restore" style="display:inline">
+            <input type="hidden" name="backup_id" value="{{ selected_backup_id }}" />
+            <input type="hidden" name="path" value="{{ current_path }}" />
+            <input type="hidden" name="is_dir" value="true" />
+            <input type="hidden" name="mode" value="original" />
+            <button
+              type="submit"
+              class="btn btn-sm btn-primary"
+              {% if !client.online %}disabled title="Client is offline — use Download .ZIP instead"{% endif %}
+            >Restore to Client</button>
+          </form>
         </div>
       </div>
 
@@ -160,7 +193,7 @@
 
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th style="text-align:right">Action</th></tr></thead>
+          <thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th style="text-align:right">Restore / Download</th></tr></thead>
           <tbody>
             {% for f in files %}
             <tr>
@@ -178,10 +211,22 @@
               <td class="nowrap" style="text-align:right">
                 {% if f.is_dir %}
                   <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}" class="btn btn-sm">Open</a>
+                  <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=1" class="btn btn-sm" title="Download folder as .ZIP">.ZIP</a>
                 {% else %}
-                  <button type="button" class="btn btn-sm" data-toast="Mock: Downloading {{ f.name }}">Download</button>
-                  <button type="button" class="btn btn-sm" {% if !client.online %}disabled title="Client is offline"{% endif %} data-toast="Mock: Restoring {{ f.name }} to {{ client.name }}">Restore</button>
+                  <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=0" class="btn btn-sm" title="Download file">File</a>
+                  <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=1" class="btn btn-sm" title="Download as .ZIP">.ZIP</a>
                 {% endif %}
+                <form method="post" action="/clients/{{ client.id }}/restore" style="display:inline">
+                  <input type="hidden" name="backup_id" value="{{ selected_backup_id }}" />
+                  <input type="hidden" name="path" value="{{ f.path }}" />
+                  <input type="hidden" name="is_dir" value="{% if f.is_dir %}true{% else %}false{% endif %}" />
+                  <input type="hidden" name="mode" value="original" />
+                  <button
+                    type="submit"
+                    class="btn btn-sm"
+                    {% if !client.online %}disabled title="Client is offline — use .ZIP download instead"{% endif %}
+                  >Restore</button>
+                </form>
               </td>
             </tr>
             {% endfor %}
@@ -192,7 +237,7 @@
 
     <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
       <div class="card">
-        <div class="card-header"><h2 class="card-title">File Snapshots</h2></div>
+        <div class="card-header"><h2 class="card-title">Backup History</h2></div>
         <div class="table-wrap">
           <table class="data-table">
             <thead><tr><th>Backup Time</th><th>Type</th><th style="text-align:right">Size</th><th></th></tr></thead>
@@ -200,7 +245,7 @@
               {% for s in client_snapshots %}
               <tr {% if selected_backup_id == s.id %}class="row-selected"{% endif %}>
                 <td class="nowrap">
-                  <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}" class="cell-link mono">{{ s.backup_time }}</a>
+                  <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}{% if !current_encoded_path.is_empty() %}&amp;path={{ current_encoded_path }}{% endif %}" class="cell-link mono">{{ s.backup_time }}</a>
                   <div class="faint mono" style="font-size:11px">ID #{{ s.id }}{% if s.archived %} · Archived{% endif %}</div>
                 </td>
                 <td>{% if s.incremental %}<span class="badge badge-neutral">Incr</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
