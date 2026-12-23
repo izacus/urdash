@@ -2043,4 +2043,304 @@ mod tests {
             .unwrap();
         assert_eq!(res304.status(), StatusCode::NOT_MODIFIED);
     }
+
+    #[tokio::test]
+    async fn csrf_guard_rejects_cross_site_posts() {
+        let app = build_app(Arc::new(AppState::mock_only()));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header("sec-fetch-site", "cross-site")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("_scope=server&max_sim_backups=4"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn end_to_end_live_workflow_login_hydrate_mutate_expiry_and_logout() {
+        use serde_json::json;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[derive(Deserialize)]
+        struct ActionQ {
+            a: String,
+        }
+
+        let expire_upstream = Arc::new(AtomicBool::new(false));
+        let expire_flag = expire_upstream.clone();
+        let recorded_actions: Arc<std::sync::Mutex<Vec<(String, HashMap<String, String>)>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_ref = recorded_actions.clone();
+
+        // Spawn fake UrBackup 2.5.39 server expecting form-urlencoded POST bodies
+        let upstream = Router::new().route(
+            "/x",
+            post(move |Query(q): Query<ActionQ>, Form(body): Form<HashMap<String, String>>| {
+                let recorded = recorded_ref.clone();
+                let expire = expire_flag.clone();
+                async move {
+                    recorded.lock().unwrap().push((q.a.clone(), body.clone()));
+                    if q.a == "salt" {
+                        return axum::Json(json!({
+                            "ses": "live_ses_init",
+                            "salt": "livesalt",
+                            "rnd": "livernd",
+                            "pbkdf2_rounds": 100
+                        }));
+                    }
+                    if q.a == "login" {
+                        let expected = api::v2_5::auth::compute_login_hash(
+                            "topsecret",
+                            "livesalt",
+                            "livernd",
+                            Some(100),
+                        );
+                        let ok = body.get("password").map(|s| s.as_str()) == Some(expected.as_str());
+                        return axum::Json(json!({ "success": ok, "ses": "live_ses_ok" }));
+                    }
+                    if expire.load(Ordering::SeqCst)
+                        || body.get("ses").map(|s| s.as_str()) != Some("live_ses_ok")
+                    {
+                        return axum::Json(json!({ "error": 1 }));
+                    }
+                    match q.a.as_str() {
+                        "status" => axum::Json(json!({
+                            "status": [{
+                                "id": 1, "name": "LiveCharon", "groupname": "Windows",
+                                "ip": "100.64.0.14", "online": 1, "lastseen": 1766503140,
+                                "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 1,
+                                "os_simple": "Windows", "os_version_string": "Win 11",
+                                "client_version_string": "2.5.32"
+                            }],
+                            "admin": 1, "allow_add_client": 1, "remove_client": 1,
+                            "server_identity": "#LIVEID", "server_pubkey": "LIVEPUBKEY"
+                        })),
+                        "progress" => axum::Json(json!({
+                            "progress": [{
+                                "id": 88, "clientid": 1, "name": "LiveCharon", "action": 1,
+                                "pcdone": 42, "done_bytes": 500000000, "total_bytes": 1200000000,
+                                "eta_ms": 180000, "details": "Users"
+                            }],
+                            "lastacts": []
+                        })),
+                        "usage" => axum::Json(json!({
+                            "usage": [{"id": 1, "name": "LiveCharon", "files": 85813442969_i64, "images": 0, "used": 85813442969_i64}]
+                        })),
+                        "usagegraph" => axum::Json(json!({
+                            "data": [{"xlabel": "Dec 22", "data": 78.0}, {"xlabel": "Dec 23", "data": 79.9}]
+                        })),
+                        "logs" => {
+                            if body.contains_key("logid") {
+                                axum::Json(json!({
+                                    "log": {"id": 501, "data": "0-1000-Start\n2-1001-Live disk error\n"}
+                                }))
+                            } else {
+                                axum::Json(json!({
+                                    "logs": [{"id": 501, "clientid": 1, "name": "LiveCharon", "time": 1766493360, "errors": 1, "warnings": 0, "image": 0, "incremental": 1}]
+                                }))
+                            }
+                        }
+                        "backups" => {
+                            if body.get("sa").map(|s| s.as_str()) == Some("files") {
+                                axum::Json(json!({
+                                    "files": [{"name": "live_docs", "dir": true, "size": 0, "lm": 1766400000}]
+                                }))
+                            } else {
+                                axum::Json(json!({
+                                    "backups": [{"id": 41, "backuptime": 1766320200, "incremental": 1, "archived": 0, "disable_delete": 1, "size_bytes": 571020000}],
+                                    "backup_images": []
+                                }))
+                            }
+                        }
+                        _ => axum::Json(json!({ "ok": true })),
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, upstream).await;
+        });
+
+        let api = create_client_with_options(
+            format!("http://{addr}"),
+            ServerApiVersion::V2_5,
+            ClientOptions::default(),
+        );
+        let state = Arc::new(AppState::configure(Some(api), 1800, true));
+        let app = build_app(state);
+
+        // 1. Unauthenticated request redirects to /login
+        let r_unauth = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r_unauth.status(), StatusCode::SEE_OTHER);
+        assert_eq!(r_unauth.headers().get(header::LOCATION).unwrap(), "/login");
+
+        // 2. Wrong password returns 401
+        let r_bad_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=wrong"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_bad_login.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Valid login returns 303 + HttpOnly Secure cookie
+        let r_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=topsecret"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_login.status(), StatusCode::SEE_OTHER);
+        let set_cookie = r_login
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("; Secure"));
+        let cookie_pair = set_cookie.split(';').next().unwrap().to_string();
+
+        // 4. Authenticated live views hydrate real upstream data
+        let r_dash = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::COOKIE, &cookie_pair)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_dash.status(), StatusCode::OK);
+        let dash_html = String::from_utf8_lossy(
+            &r_dash.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(dash_html.contains("LiveCharon"));
+        assert!(dash_html.contains("LIVE"));
+        assert!(dash_html.contains("Sign out"));
+
+        let r_bkp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/clients/1?tab=backups")
+                    .header(header::COOKIE, &cookie_pair)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_bkp.status(), StatusCode::OK);
+        let bkp_html = String::from_utf8_lossy(
+            &r_bkp.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(bkp_html.contains("live_docs"));
+
+        let r_log = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/logs/inspector?log=501&level=error")
+                    .header(header::COOKIE, &cookie_pair)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_log.status(), StatusCode::OK);
+        let log_html = String::from_utf8_lossy(
+            &r_log.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(log_html.contains("Live disk error"));
+
+        // 5. Live POST /settings saves to upstream and redirects to ?saved=ok
+        let r_save = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie_pair)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("_scope=server&_target=&max_sim_backups=3"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_save.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_save.headers().get(header::LOCATION).unwrap(),
+            "/settings?saved=ok"
+        );
+
+        // 6. Live GET /clients/1/download redirects to upstream UrBackup download URL
+        let r_dl = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/clients/1/download?backup=41&path=live_docs&zip=1")
+                    .header(header::COOKIE, &cookie_pair)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_dl.status(), StatusCode::TEMPORARY_REDIRECT);
+        let dl_loc = r_dl.headers().get(header::LOCATION).unwrap().to_str().unwrap();
+        assert!(dl_loc.contains("a=download&clientid=1&backupid=41&path=live_docs&zip=1&ses=live_ses_ok"));
+
+        // 7. Upstream SessionExpired evicts local session and redirects to /login
+        expire_upstream.store(true, Ordering::SeqCst);
+        let r_exp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::COOKIE, &cookie_pair)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_exp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(r_exp.headers().get(header::LOCATION).unwrap(), "/login");
+        assert!(r_exp
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0"));
+    }
 }
