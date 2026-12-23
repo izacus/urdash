@@ -13,7 +13,10 @@ Build a modern, fast, responsive external web UI (**UrUI**) for **UrBackup Serve
 ## 2. Environment Configuration
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `URUI_BIND` | `127.0.0.1:3000` | Listen address and port for UrUI |
+| `URUI_BIND` | `127.0.0.1:3000` | Listen address and port for UrUI (HTTPS by default with auto-generated self-signed cert) |
+| `URUI_TLS_HOSTS` | *(localhost, 127.0.0.1, ::1)* | Comma-separated extra hostnames/IPs to include as SANs in the self-signed certificate |
+| `URUI_TLS_DISABLE` | `false` | Set to `1` / `true` to serve plain HTTP (e.g. behind a TLS-terminating reverse proxy) |
+| `URUI_SESSION_IDLE_SECS` | `1800` | Sliding idle session timeout in seconds (mirrors UrBackup's 30-minute default) |
 | `URBACKUP_URL` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.virag.si`) |
 | `URBACKUP_INSECURE_TLS` | `false` | Set to `1` / `true` / `yes` to disable upstream HTTPS certificate verification (e.g. self-signed certs); strict TLS verification is always enabled by default |
 
