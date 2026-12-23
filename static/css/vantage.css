@@ -830,3 +830,90 @@ table.data-table tbody tr.clickable-row { cursor: pointer; }
   .log-row { grid-template-columns: 62px minmax(0, 1fr); }
   .log-row .log-time { grid-column: 1 / -1; font-size: 11px; }
 }
+
+/* ==========================================================================
+   Global Top Progress Bar & Inline Button Loading Spinners
+   ========================================================================== */
+.top-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 2000;
+  pointer-events: none;
+  opacity: 0;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  transition: opacity 150ms ease;
+}
+
+.top-progress.active {
+  opacity: 1;
+}
+
+.top-progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, var(--accent), color-mix(in oklab, var(--accent) 75%, #fff), transparent);
+  animation: urui-progress-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes urui-progress-slide {
+  0% { left: -40%; width: 35%; }
+  50% { left: 30%; width: 55%; }
+  100% { left: 105%; width: 35%; }
+}
+
+@keyframes urui-spin {
+  to { transform: rotate(360deg); }
+}
+
+.btn.is-loading {
+  cursor: wait !important;
+  pointer-events: none;
+  opacity: 0.78;
+}
+
+.btn.is-loading::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: urui-spin 0.65s linear infinite;
+}
+
+.is-busy {
+  position: relative;
+  opacity: 0.62;
+  pointer-events: none;
+  cursor: progress;
+  transition: opacity 120ms ease;
+}
+
+.is-busy::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  animation: urui-progress-slide 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-progress::after,
+  .btn.is-loading::before,
+  .is-busy::before {
+    animation: none;
+  }
+}

@@ -212,3 +212,58 @@ test("formatLocaleDateTime formats European fallback and browser locales cleanly
   assert.match(fromUnixMs, /14\.11\.2023.*22:13/);
   assert.equal(Core.parseUrBackupDate("not-a-date"), null);
 });
+
+test("getLoadingLabel maps action verbs and honors explicit labels", () => {
+  assert.equal(Core.getLoadingLabel("Incr", null), "Starting…");
+  assert.equal(Core.getLoadingLabel("Full File", null), "Starting…");
+  assert.equal(Core.getLoadingLabel("Restore to Client", null), "Restoring…");
+  assert.equal(Core.getLoadingLabel("Stop", null), "Stopping…");
+  assert.equal(Core.getLoadingLabel("Delete Group", null), "Deleting…");
+  assert.equal(Core.getLoadingLabel("Save Overrides", null), "Saving…");
+  assert.equal(Core.getLoadingLabel("Recalculate Statistics", null), "Recalculating…");
+  assert.equal(Core.getLoadingLabel("Register Client", null), "Registering…");
+  assert.equal(Core.getLoadingLabel("+ New", null), "Adding…");
+  assert.equal(Core.getLoadingLabel("Sign in to UrBackup", null), "Signing in…");
+  assert.equal(Core.getLoadingLabel("Sign out", null), "Signing out…");
+  assert.equal(Core.getLoadingLabel("Incr", "Custom…"), "Custom…");
+  assert.equal(Core.getLoadingLabel("", null), "Working…");
+});
+
+test("createSubmitGuard blocks double-taps and resets cleanly", () => {
+  const guard = Core.createSubmitGuard();
+  assert.equal(guard.tryBegin("form:bulk"), true);
+  assert.equal(guard.tryBegin("form:bulk"), false); // second tap blocked!
+  assert.equal(guard.isBusy("form:bulk"), true);
+  assert.equal(guard.tryBegin("form:other"), true); // independent form allowed
+
+  guard.finish("form:bulk");
+  assert.equal(guard.isBusy("form:bulk"), false);
+  assert.equal(guard.tryBegin("form:bulk"), true);
+
+  guard.reset();
+  assert.equal(guard.isBusy("form:bulk"), false);
+  assert.equal(guard.isBusy("form:other"), false);
+});
+
+test("shouldInterceptNavLink distinguishes internal nav, downloads, and modified clicks", () => {
+  assert.deepEqual(
+    Core.shouldInterceptNavLink({ href: "/clients/1", modifiedClick: false, newTab: false, isHashOnly: false }),
+    { startProgress: true, isDownload: false }
+  );
+  assert.deepEqual(
+    Core.shouldInterceptNavLink({ href: "/clients/1/download?backup=41&zip=1", modifiedClick: false, newTab: false, isHashOnly: false }),
+    { startProgress: true, isDownload: true }
+  );
+  assert.deepEqual(
+    Core.shouldInterceptNavLink({ href: "/clients/1", modifiedClick: true, newTab: false, isHashOnly: false }),
+    { startProgress: false, isDownload: false }
+  );
+  assert.deepEqual(
+    Core.shouldInterceptNavLink({ href: "https://evil.example", modifiedClick: false, newTab: false, isHashOnly: false }),
+    { startProgress: false, isDownload: false }
+  );
+  assert.deepEqual(
+    Core.shouldInterceptNavLink({ href: "#section", modifiedClick: false, newTab: false, isHashOnly: true }),
+    { startProgress: false, isDownload: false }
+  );
+});

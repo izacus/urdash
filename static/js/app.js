@@ -49,6 +49,66 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   };
 
+  // Global indeterminate progress bar & double-tap submit guard
+  const submitGuard = Core.createSubmitGuard();
+  let progressDepth = 0;
+
+  function startProgress() {
+    progressDepth++;
+    const bar = document.getElementById("urui-progress-bar");
+    if (bar) {
+      bar.classList.add("active");
+      bar.setAttribute("aria-hidden", "false");
+    }
+  }
+
+  function stopProgress(force) {
+    progressDepth = force ? 0 : Math.max(0, progressDepth - 1);
+    if (progressDepth === 0) {
+      const bar = document.getElementById("urui-progress-bar");
+      if (bar) {
+        bar.classList.remove("active");
+        bar.setAttribute("aria-hidden", "true");
+      }
+    }
+  }
+
+  function setButtonLoading(btn, explicitLabel) {
+    if (!btn || btn.classList.contains("is-loading")) return;
+    if (!btn.hasAttribute("data-orig-text")) {
+      btn.setAttribute("data-orig-text", btn.textContent || "");
+    }
+    const label = Core.getLoadingLabel(btn.getAttribute("data-orig-text"), explicitLabel || btn.getAttribute("data-loading-text"));
+    btn.classList.add("is-loading");
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = label;
+  }
+
+  function clearAllLoadingStates() {
+    submitGuard.reset();
+    stopProgress(true);
+    document.querySelectorAll(".btn.is-loading").forEach((btn) => {
+      btn.classList.remove("is-loading");
+      btn.removeAttribute("aria-busy");
+      if (btn.hasAttribute("data-orig-text")) {
+        btn.textContent = btn.getAttribute("data-orig-text");
+      }
+      if (btn.hasAttribute("data-locked-by-submit")) {
+        btn.disabled = false;
+        btn.removeAttribute("data-locked-by-submit");
+      }
+    });
+    document.querySelectorAll("[data-submit-locked]").forEach((el) => {
+      el.disabled = false;
+      el.removeAttribute("data-submit-locked");
+    });
+    document.querySelectorAll("[data-submitter-clone]").forEach((el) => el.remove());
+  }
+
+  window.addEventListener("pageshow", () => {
+    clearAllLoadingStates();
+  });
+
   // Command palette (Ctrl+K) — static nav + live fleet clients loaded from /api/search-index
   const baseCommands = [
     { label: "Dashboard", hint: "Fleet overview", url: "/" },
@@ -171,14 +231,33 @@
     });
   }
 
+  let logFetchController = null;
+  let logFetchSeq = 0;
+
   async function loadLogInspector(logId, level) {
     const paths = Core.buildLogInspectorPaths(logId, level);
     const target = document.getElementById("log-inspector");
     if (!paths || !target) return;
+
+    if (logFetchController) logFetchController.abort();
+    logFetchController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const seq = ++logFetchSeq;
+
+    target.classList.add("is-busy");
+    target.setAttribute("aria-busy", "true");
+    startProgress();
+
     try {
-      const res = await fetch(paths.apiUrl, { headers: { "X-Requested-With": "XMLHttpRequest" } });
-      if (!res.ok) return;
+      const fetchOpts = { headers: { "X-Requested-With": "XMLHttpRequest" } };
+      if (logFetchController) fetchOpts.signal = logFetchController.signal;
+      const res = await fetch(paths.apiUrl, fetchOpts);
+      if (seq !== logFetchSeq) return;
+      if (!res.ok) {
+        showToast("Failed to load log details");
+        return;
+      }
       const html = await res.text();
+      if (seq !== logFetchSeq) return;
       const doc = new DOMParser().parseFromString(html, "text/html");
       const fresh = doc.getElementById("log-inspector");
       if (!fresh) return;
@@ -201,19 +280,69 @@
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, "", paths.pageUrl);
       }
-    } catch (_) {
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
       window.location.href = paths.pageUrl;
+    } finally {
+      if (seq === logFetchSeq) {
+        const cur = document.getElementById("log-inspector");
+        if (cur) {
+          cur.classList.remove("is-busy");
+          cur.removeAttribute("aria-busy");
+        }
+      }
+      stopProgress();
     }
   }
 
-  // Confirmation dialog guard for destructive / overwrite form submissions
+  // Confirmation dialog + double-submit guard + loading feedback for ALL forms
   document.addEventListener("submit", (e) => {
     const form = e.target;
     if (!(form instanceof HTMLFormElement)) return;
+
     const msg = form.getAttribute("data-confirm");
     if (msg && !window.confirm(msg)) {
       e.preventDefault();
+      return;
     }
+
+    const formKey = "form:" + (form.id || form.getAttribute("action") || "unnamed");
+    if (!submitGuard.tryBegin(formKey)) {
+      e.preventDefault();
+      return;
+    }
+
+    const submitter = e.submitter || form.querySelector('button[type="submit"], button:not([type]), input[type="submit"]');
+    if (submitter && submitter.name) {
+      // Preserve clicked submit button's name/value (e.g. backup_type=incr_file) before disabling
+      const hidden = document.createElement("input");
+      hidden.type = "hidden";
+      hidden.name = submitter.name;
+      hidden.value = submitter.value || "";
+      hidden.setAttribute("data-submitter-clone", "true");
+      form.appendChild(hidden);
+    }
+
+    startProgress();
+    if (submitter) {
+      setButtonLoading(submitter);
+    }
+
+    // Lock all submit buttons bound to this form (both inside and external via form="id")
+    const formButtons = Array.from(form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]'));
+    if (form.id) {
+      document.querySelectorAll(`button[form="${CSS.escape(form.id)}"]`).forEach((b) => {
+        if (!formButtons.includes(b)) formButtons.push(b);
+      });
+    }
+    setTimeout(() => {
+      formButtons.forEach((b) => {
+        if (!b.disabled) {
+          b.disabled = true;
+          b.setAttribute("data-locked-by-submit", "true");
+        }
+      });
+    }, 0);
   });
 
   document.addEventListener("click", (e) => {
@@ -340,6 +469,46 @@
       return;
     }
 
+    const navLink = e.target.closest("a[href]");
+    if (navLink && !navLink.hasAttribute("data-log-level") && !navLink.hasAttribute("data-log-row-btn")) {
+      const href = navLink.getAttribute("href") || "";
+      const decision = Core.shouldInterceptNavLink({
+        href,
+        modifiedClick: e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0,
+        newTab: navLink.getAttribute("target") === "_blank",
+        isHashOnly: href.startsWith("#"),
+        hasDownloadAttr: navLink.hasAttribute("download"),
+      });
+      if (decision.isDownload) {
+        const dlKey = "dl:" + href;
+        if (!submitGuard.tryBegin(dlKey)) {
+          e.preventDefault();
+          return;
+        }
+        startProgress();
+        if (navLink.classList.contains("btn")) {
+          setButtonLoading(navLink, "Preparing…");
+        }
+        showToast("Preparing download…");
+        setTimeout(() => {
+          submitGuard.finish(dlKey);
+          stopProgress();
+          if (navLink.classList.contains("is-loading")) {
+            navLink.classList.remove("is-loading");
+            navLink.removeAttribute("aria-busy");
+            if (navLink.hasAttribute("data-orig-text")) {
+              navLink.textContent = navLink.getAttribute("data-orig-text");
+            }
+          }
+        }, 3000);
+        return;
+      }
+      if (decision.startProgress) {
+        startProgress();
+      }
+      return;
+    }
+
     const row = e.target.closest("tr[data-href]");
     if (row) {
       const href = row.getAttribute("data-href") || "";
@@ -351,7 +520,8 @@
       if (ok) {
         if (e.ctrlKey || e.metaKey) {
           window.open(href, "_blank", "noopener");
-        } else {
+        } else if (submitGuard.tryBegin("nav:" + href)) {
+          startProgress();
           window.location.href = href;
         }
       }
@@ -472,7 +642,11 @@
         const cid = sel.getAttribute("data-client-id");
         const path = sel.getAttribute("data-current-path") || "";
         const url = Core.buildSnapshotSwitchUrl(cid, sel.value, path);
-        if (url && Core.isSafeInternalUrl(url)) {
+        if (url && Core.isSafeInternalUrl(url) && submitGuard.tryBegin("snap:" + url)) {
+          sel.disabled = true;
+          sel.setAttribute("data-submit-locked", "true");
+          startProgress();
+          showToast("Loading snapshot…");
           window.location.href = url;
         }
       });

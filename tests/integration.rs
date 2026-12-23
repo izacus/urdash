@@ -703,7 +703,16 @@ use urui::web::{build_app, parse_env_bool, AppState};
                 !html.contains("data-toast="),
                 "GET {path} still contains a stubbed data-toast button!"
             );
+            assert!(
+                html.contains("id=\"urui-progress-bar\""),
+                "GET {path} missing top progress bar!"
+            );
         }
+
+        // Login page also renders top progress bar and loads app.js for double-tap guard
+        let (_, _, login_html) = get_page("/login").await;
+        assert!(login_html.contains("id=\"urui-progress-bar\""));
+        assert!(login_html.contains("/static/js/app.js"));
 
         // 2. Live settings hydration shows upstream /live-backups instead of mock /backups
         let r_set = app

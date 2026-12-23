@@ -206,6 +206,57 @@
     }
   }
 
+  function getLoadingLabel(buttonText, explicitLabel) {
+    const custom = String(explicitLabel || "").trim();
+    if (custom) return custom;
+    const t = String(buttonText || "").trim().toLowerCase();
+    if (!t) return "Working…";
+    if (t.includes("restore")) return "Restoring…";
+    if (t.includes("stop")) return "Stopping…";
+    if (t.includes("delete")) return "Deleting…";
+    if (t.includes("save")) return "Saving…";
+    if (t.includes("recalculate")) return "Recalculating…";
+    if (t.includes("register")) return "Registering…";
+    if (t.includes("sign in")) return "Signing in…";
+    if (t.includes("sign out")) return "Signing out…";
+    if (t.startsWith("+") || t.startsWith("add ")) return "Adding…";
+    if (t.includes("incr") || t.includes("full") || t.includes("backup")) return "Starting…";
+    return "Working…";
+  }
+
+  function createSubmitGuard() {
+    const active = new Set();
+    return {
+      tryBegin(key) {
+        const k = String(key || "default");
+        if (active.has(k)) return false;
+        active.add(k);
+        return true;
+      },
+      finish(key) {
+        active.delete(String(key || "default"));
+      },
+      isBusy(key) {
+        return active.has(String(key || "default"));
+      },
+      reset() {
+        active.clear();
+      },
+    };
+  }
+
+  function shouldInterceptNavLink(opts) {
+    if (!opts) return { startProgress: false, isDownload: false };
+    if (opts.modifiedClick || opts.newTab || opts.isHashOnly) {
+      return { startProgress: false, isDownload: false };
+    }
+    if (!isSafeInternalUrl(opts.href)) {
+      return { startProgress: false, isDownload: false };
+    }
+    const isDownload = Boolean(opts.hasDownloadAttr) || opts.href.includes("/download?");
+    return { startProgress: true, isDownload };
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -228,5 +279,8 @@
     shouldPollNow,
     parseUrBackupDate,
     formatLocaleDateTime,
+    getLoadingLabel,
+    createSubmitGuard,
+    shouldInterceptNavLink,
   };
 });
