@@ -3,14 +3,14 @@
 A fast, single-binary, responsive external web UI for **UrBackup Server (tested on 2.5.39)** built in Rust (`axum` + `askama` + `reqwest`/`rustls` + `rust-embed`) with zero Node/npm runtime or build dependencies.
 
 ## Features
-- **Single Standalone Binary & Tiny Container**: All HTML templates, CSS, and JavaScript are compiled directly into the executable. Multi-arch (`linux/amd64`, `linux/arm64`) static musl Docker images run on `gcr.io/distroless/static-debian12:nonroot` (~2 MB base, non-root, no shell).
-- **Dual HTTP + Native HTTPS Out of the Box**: Serves HTTP (`:3000`) and HTTPS (`:3443`) simultaneously with an auto-generated self-signed X.509 certificate in pure Rust (`rcgen` + `rustls`, HTTP/1.1 & HTTP/2).
-- **Persistent `HttpOnly` Sessions**: Implements UrBackup's challenge-response auth (`a=salt` → raw MD5 + PBKDF2-HMAC-SHA256 → `a=login`) with `SameSite=Lax` + CSRF `Sec-Fetch-Site` defense and mirrors UrBackup's 30-minute sliding idle session timeout.
-- **Adaptive Live Updates**: Dashboard and Activities auto-refresh every **1 second** while any backup/indexing job is active (including animated indeterminate bars during client indexing) and relax to **3 seconds** when idle, pausing in background tabs.
-- **Full Live Operations**: Multi-select bulk backups (Incr/Full File & Image), single-client backups, stop active jobs, file/folder browser with snapshot history switching, restore to original destination, proxied file/`.ZIP` downloads (never leaking upstream session tokens), snapshot deletion, client registration & passive discovery, storage recalculation, and group management.
-- **Vantage-Inspired UI with UrBackup Brand Palette**: Native modern CSS (Light / Dark / Auto before first paint), collapsible sidebar, `Ctrl + K` quick-jump palette, in-place Log Inspector, per-client 14-day storage sparklines, browser-locale date formatting (European fallback), double-tap submit protection with loading spinners & top progress bar, and scalable 3-tier Settings (`Server`, `Groups`, `Clients`).
-- **Version-Isolated Upstream API**: Server RPC logic lives behind the `UrBackupApi` trait (`src/api/mod.rs`) with versioned implementations (`src/api/v2_5/`).
-- **Stateless Mock Mode**: Run without `URBACKUP_URL` / `--urbackup-url` to preview and test the full UI offline.
+- Single Rust binary (~10 MB multi-arch `amd64`/`arm64` distroless Docker image, zero runtime dependencies)
+- HTTP (`:3000`) and self-signed HTTPS (`:3443`) served simultaneously
+- Persistent `HttpOnly` sessions using UrBackup's challenge-response auth (30-min sliding idle TTL)
+- Live Dashboard & Activities auto-refresh (1s while jobs run, 3s when idle) with client indexing indicators
+- Bulk and per-client file/image backups, job stop, snapshot browser/delete, file/folder restore, and proxied `.ZIP` downloads
+- In-place Log Inspector, per-client 14-day storage sparklines, and 3-tier Settings (`Server`, `Groups`, `Clients`)
+- Responsive Light / Dark / Auto UI with `Ctrl + K` quick jump and locale-aware dates
+- Stateless offline mock mode when `URBACKUP_URL` is unset
 
 ---
 
