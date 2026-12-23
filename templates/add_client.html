@@ -13,6 +13,12 @@
   </div>
 </div>
 
+{% if !notice_banner.is_empty() %}
+<div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+  {{ notice_banner }}
+</div>
+{% endif %}
+
 <div class="grid-main-side">
   <!-- Internet / Active Client + Pre-configured Installer Generator -->
   <div class="card">
@@ -21,24 +27,26 @@
       <span class="badge badge-accent">Recommended</span>
     </div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:14px">
-      <div class="grid-2">
-        <div>
-          <label for="new-client-name" style="display:block;font-weight:600;margin-bottom:5px;font-size:13px">Client computer name</label>
-          <input id="new-client-name" class="input mono" style="width:100%" value="workstation-01" data-server-host="{{ overview.server_host }}" placeholder="e.g. laptop-work" />
+      <form method="post" action="/clients/add" style="display:flex;flex-direction:column;gap:14px">
+        <div class="grid-2">
+          <div>
+            <label for="new-client-name" style="display:block;font-weight:600;margin-bottom:5px;font-size:13px">Client computer name</label>
+            <input id="new-client-name" name="name" class="input mono" style="width:100%" value="workstation-01" data-server-host="{{ overview.server_host }}" placeholder="e.g. laptop-work" required />
+          </div>
+          <div>
+            <label for="new-client-group" style="display:block;font-weight:600;margin-bottom:5px;font-size:13px">Assign to group</label>
+            <select id="new-client-group" class="select" style="width:100%">
+              {% for g in groups %}
+              <option value="{{ g.name }}">{{ g.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
         </div>
-        <div>
-          <label for="new-client-group" style="display:block;font-weight:600;margin-bottom:5px;font-size:13px">Assign to group</label>
-          <select id="new-client-group" class="select" style="width:100%">
-            {% for g in groups %}
-            <option value="{{ g.name }}">{{ g.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-      </div>
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-primary" data-toast="Mock: Registered new Internet/active client on server">Register Client</button>
-      </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn btn-primary">Register Client</button>
+        </div>
+      </form>
 
       <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:12px">
         <div>
@@ -66,14 +74,14 @@
       <div class="card-header">
         <h2 class="card-title">2. Discover Passive Client</h2>
       </div>
-      <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
+      <form method="post" action="/clients/add-extra" class="card-pad" style="display:flex;flex-direction:column;gap:10px">
         <p class="muted" style="margin:0;font-size:12.5px">Add a client on another subnet/VLAN by IP address or hostname when UDP broadcast discovery cannot reach it.</p>
         <label for="passive-host" style="font-weight:600;font-size:13px">Hostname or IP address</label>
-        <input id="passive-host" class="input mono" style="width:100%" placeholder="100.64.0.42 or host.lan" />
+        <input id="passive-host" name="hostname" class="input mono" style="width:100%" placeholder="100.64.0.42 or host.lan" required />
         <div>
-          <button type="button" class="btn" data-toast="Mock: Added passive client discovery target">Add Discovery Target</button>
+          <button type="submit" class="btn">Add Discovery Target</button>
         </div>
-      </div>
+      </form>
     </div>
 
     <div class="card">

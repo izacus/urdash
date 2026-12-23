@@ -16,16 +16,39 @@
     {% if client_active_job.is_some() %}
       <button type="button" class="btn" disabled title="A backup job is already running on {{ client.name }}">Backup Running…</button>
     {% else if client.online %}
-      <button type="button" class="btn btn-primary" data-toast="Mock: Triggered incremental file backup for {{ client.name }}">Incr File</button>
-      <button type="button" class="btn" data-toast="Mock: Triggered full file backup for {{ client.name }}">Full File</button>
+      <form method="post" action="/clients/{{ client.id }}/backup" style="display:inline">
+        <input type="hidden" name="backup_type" value="incr_file" />
+        <input type="hidden" name="return_to" value="/clients/{{ client.id }}?tab={{ active_tab }}" />
+        <button type="submit" class="btn btn-primary">Incr File</button>
+      </form>
+      <form method="post" action="/clients/{{ client.id }}/backup" style="display:inline">
+        <input type="hidden" name="backup_type" value="full_file" />
+        <input type="hidden" name="return_to" value="/clients/{{ client.id }}?tab={{ active_tab }}" />
+        <button type="submit" class="btn">Full File</button>
+      </form>
       {% if !client.image_disabled %}
-        <button type="button" class="btn" data-toast="Mock: Triggered incremental image backup for {{ client.name }}">Incr Image</button>
+      <form method="post" action="/clients/{{ client.id }}/backup" style="display:inline">
+        <input type="hidden" name="backup_type" value="incr_image" />
+        <input type="hidden" name="return_to" value="/clients/{{ client.id }}?tab={{ active_tab }}" />
+        <button type="submit" class="btn">Incr Image</button>
+      </form>
+      <form method="post" action="/clients/{{ client.id }}/backup" style="display:inline">
+        <input type="hidden" name="backup_type" value="full_image" />
+        <input type="hidden" name="return_to" value="/clients/{{ client.id }}?tab={{ active_tab }}" />
+        <button type="submit" class="btn">Full Image</button>
+      </form>
       {% endif %}
     {% else %}
       <button type="button" class="btn" disabled title="Client is offline — backup cannot start">Client Offline</button>
     {% endif %}
   </div>
 </div>
+
+{% if !notice_banner.is_empty() %}
+<div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+  {{ notice_banner }}
+</div>
+{% endif %}
 
 <!-- Unified Client Sub-Tabs -->
 <div class="tabs" role="tablist" aria-label="Client sections">
@@ -44,7 +67,12 @@
       <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Job · {{ job.action }}</h2>
       <div style="display:flex;gap:8px;align-items:center">
         <span class="badge badge-accent mono">{{ job.percent }}%</span>
-        <button type="button" class="btn btn-sm btn-danger" data-confirm="Stop active backup job on {{ client.name }}?" data-toast="Mock: Stop requested for {{ client.name }}">Stop</button>
+        <form method="post" action="/activities/stop" data-confirm="Stop active backup job on {{ client.name }}?" style="display:inline">
+          <input type="hidden" name="client_id" value="{{ client.id }}" />
+          <input type="hidden" name="job_id" value="{{ job.id }}" />
+          <input type="hidden" name="return_to" value="/clients/{{ client.id }}?tab={{ active_tab }}" />
+          <button type="submit" class="btn btn-sm btn-danger">Stop</button>
+        </form>
       </div>
     </div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
@@ -161,6 +189,7 @@
           {% endif %}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          {% if selected_backup_id > 0 %}
           <a
             href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ current_encoded_path }}&amp;zip=1"
             class="btn btn-sm"
@@ -178,6 +207,7 @@
               {% if !client.online %}disabled title="Client is offline — use Download .ZIP instead"{% endif %}
             >Restore to Client</button>
           </form>
+          {% endif %}
         </div>
       </div>
 
@@ -252,7 +282,10 @@
                 <td class="mono nowrap" style="text-align:right">{{ s.size_human }}</td>
                 <td class="nowrap" style="text-align:right">
                   {% if s.can_delete %}
-                  <button type="button" class="btn btn-sm btn-danger" data-confirm="Mark snapshot #{{ s.id }} ({{ s.size_human }}) for deletion?" data-toast="Mock: Marked snapshot #{{ s.id }} for deletion">Delete</button>
+                  <form method="post" action="/clients/{{ client.id }}/backups/{{ s.id }}/delete" data-confirm="Mark snapshot #{{ s.id }} ({{ s.size_human }}) for deletion?" style="display:inline">
+                    <input type="hidden" name="is_image" value="{% if s.kind == "image" %}true{% else %}false{% endif %}" />
+                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                  </form>
                   {% endif %}
                 </td>
               </tr>
@@ -285,7 +318,12 @@
       <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Job · {{ job.action }}</h2>
       <div style="display:flex;gap:8px;align-items:center">
         <span class="badge badge-accent mono">{{ job.percent }}%</span>
-        <button type="button" class="btn btn-sm btn-danger" data-confirm="Stop active backup job on {{ client.name }}?" data-toast="Mock: Stop requested for {{ client.name }}">Stop</button>
+        <form method="post" action="/activities/stop" data-confirm="Stop active backup job on {{ client.name }}?" style="display:inline">
+          <input type="hidden" name="client_id" value="{{ client.id }}" />
+          <input type="hidden" name="job_id" value="{{ job.id }}" />
+          <input type="hidden" name="return_to" value="/clients/{{ client.id }}?tab={{ active_tab }}" />
+          <button type="submit" class="btn btn-sm btn-danger">Stop</button>
+        </form>
       </div>
     </div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
@@ -312,7 +350,6 @@
             <td>
               {{ a.action }}
               {% if a.is_restore %}<span class="badge badge-info" style="margin-left:6px">Restore</span>{% endif %}
-              {% if a.id == 57 %}<a href="/logs?log=101&amp;level=error" class="badge badge-err" style="margin-left:6px">Inspect Log →</a>{% endif %}
             </td>
             <td class="muted">{{ a.details }}</td>
             <td class="mono nowrap" data-ts="{{ a.started_at }}">{{ a.started_at }}</td>
@@ -364,57 +401,62 @@
   </div>
 
 {% else %}
-  <div id="client-settings-list" class="card">
-    <div class="card-header">
-      <h2 class="card-title">Effective Settings &amp; 3-Tier Inheritance</h2>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <span class="muted mono" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
-        <a href="/settings?scope=group&amp;target={{ client.group }}" class="btn btn-sm">Edit {{ client.group }} Group</a>
-        <button type="button" class="btn btn-sm" data-confirm="Reset all overrides on {{ client.name }} back to inherited defaults?" data-reset-all-overrides="client-settings-list">Reset All</button>
-        <button type="button" class="btn btn-sm btn-primary" data-toast="Mock: Saved overrides for {{ client.name }}">Save Overrides</button>
+  <form method="post" action="/settings" style="min-width:0">
+    <input type="hidden" name="_scope" value="client" />
+    <input type="hidden" name="_target" value="{{ client.id }}" />
+    <input type="hidden" name="_return" value="/clients/{{ client.id }}?tab=settings" />
+    <div id="client-settings-list" class="card">
+      <div class="card-header">
+        <h2 class="card-title">Effective Settings &amp; 3-Tier Inheritance</h2>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="muted mono" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
+          <a href="/settings?scope=group&amp;target={{ client.encoded_group() }}" class="btn btn-sm">Edit {{ client.group }} Group</a>
+          <button type="button" class="btn btn-sm" data-confirm="Reset all overrides on {{ client.name }} back to inherited defaults?" data-reset-all-overrides="client-settings-list">Reset All</button>
+          <button type="submit" class="btn btn-sm btn-primary">Save Overrides</button>
+        </div>
       </div>
-    </div>
-    {% for sec in setting_sections %}
-    <div class="setting-section">
-      <div class="setting-section-header">{{ sec.name }}</div>
-      {% for f in sec.fields %}
-      <div
-        class="setting-row"
-        data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
-        data-scope-name="{{ client.name }}"
-        data-inherited-label="{{ f.inherited_label }}"
-        data-inherited-value="{{ f.inherited_value }}"
-      >
-        <div>
-          <label for="cset-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span>{{ f.label }}</span>
-            <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
-          </label>
-          <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
-          <div style="margin-top:8px">
-            <button
-              type="button"
-              class="btn btn-sm"
-              data-override-toggle
-              aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
-            >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
+      {% for sec in setting_sections %}
+      <div class="setting-section">
+        <div class="setting-section-header">{{ sec.name }}</div>
+        {% for f in sec.fields %}
+        <div
+          class="setting-row"
+          data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
+          data-scope-name="{{ client.name }}"
+          data-inherited-label="{{ f.inherited_label }}"
+          data-inherited-value="{{ f.inherited_value }}"
+        >
+          <div>
+            <label for="cset-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>{{ f.label }}</span>
+              <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
+            </label>
+            <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+            <div style="margin-top:8px">
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-override-toggle
+                aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
+              >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
+            </div>
+          </div>
+          <div>
+            {% if f.kind == "list" %}
+              <textarea id="cset-{{ f.key }}" name="{{ f.key }}" class="textarea" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
+            {% else if f.kind == "bool" %}
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+                <input id="cset-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} /> Enabled
+              </label>
+            {% else %}
+              <input id="cset-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
+            {% endif %}
           </div>
         </div>
-        <div>
-          {% if f.kind == "list" %}
-            <textarea id="cset-{{ f.key }}" class="textarea" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
-          {% else if f.kind == "bool" %}
-            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-              <input id="cset-{{ f.key }}" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} /> Enabled
-            </label>
-          {% else %}
-            <input id="cset-{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
-          {% endif %}
-        </div>
+        {% endfor %}
       </div>
       {% endfor %}
     </div>
-    {% endfor %}
-  </div>
+  </form>
 {% endif %}
 {% endblock %}

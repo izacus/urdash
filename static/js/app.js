@@ -49,20 +49,41 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   };
 
-  // Command palette (Ctrl+K)
-  const commands = [
+  // Command palette (Ctrl+K) — static nav + live fleet clients loaded from /api/search-index
+  const baseCommands = [
     { label: "Dashboard", hint: "Fleet overview", url: "/" },
     { label: "Clients Hub", hint: "All backup clients", url: "/clients" },
     { label: "Add New Client", hint: "Installers & discovery", url: "/clients/add" },
-    { label: "Client: Charon", hint: "Windows", url: "/clients/1" },
-    { label: "Client: DietPi", hint: "Linux servers", url: "/clients/3" },
-    { label: "Client: Naiad", hint: "Linux servers", url: "/clients/4" },
-    { label: "Client: Tartarus", hint: "Windows · Offline", url: "/clients/2" },
     { label: "Activities & Jobs", hint: "Live & recent", url: "/activities" },
     { label: "Logs & Diagnostics", hint: "Run inspector", url: "/logs" },
     { label: "Storage Telemetry", hint: "Trends & allocation", url: "/storage" },
     { label: "Settings & Policies", hint: "Server & groups", url: "/settings" },
   ];
+  let commands = baseCommands.slice();
+  let clientsLoaded = false;
+
+  async function ensureSearchClients() {
+    if (clientsLoaded) return;
+    clientsLoaded = true;
+    try {
+      const res = await fetch("/api/search-index", { headers: { "X-Requested-With": "XMLHttpRequest" } });
+      if (!res.ok) return;
+      const items = await res.json();
+      if (Array.isArray(items) && items.length > 0) {
+        commands = [
+          baseCommands[0],
+          baseCommands[1],
+          baseCommands[2],
+          ...items,
+          ...baseCommands.slice(3),
+        ];
+        const input = document.getElementById("cmd-input");
+        renderCmd(input ? input.value : "");
+      }
+    } catch (_) {
+      // Keep base navigation commands on error
+    }
+  }
 
   let cmdMatches = commands.slice();
   let cmdIndex = 0;
@@ -114,6 +135,7 @@
     input.value = "";
     cmdIndex = 0;
     renderCmd("");
+    ensureSearchClients();
     setTimeout(() => input.focus(), 10);
   };
 
@@ -226,10 +248,26 @@
     const copyEl = e.target.closest("[data-copy]");
     if (copyEl) {
       const text = copyEl.getAttribute("data-copy") || "";
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(text).catch(() => {});
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(
+          () => showToast("Copied to clipboard"),
+          () => showToast("Could not copy to clipboard")
+        );
+      } else {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+          showToast(ok ? "Copied to clipboard" : "Could not copy to clipboard");
+        } catch (_) {
+          showToast("Could not copy to clipboard");
+        }
       }
-      showToast("Copied to clipboard");
       return;
     }
 
@@ -518,7 +556,9 @@
       if (Core.isSafeInternalUrl(pollUrl)) {
         const tick = async () => {
           const modalOpen = Boolean(document.getElementById("cmd-backdrop")?.classList.contains("open"));
-          if (inFlight || !Core.shouldPollNow(document.visibilityState, modalOpen)) return;
+          const currentEl = document.getElementById(regionId);
+          const focusInside = Boolean(currentEl && document.activeElement && currentEl.contains(document.activeElement));
+          if (inFlight || focusInside || !Core.shouldPollNow(document.visibilityState, modalOpen)) return;
           inFlight = true;
           try {
             const res = await fetch(pollUrl, {

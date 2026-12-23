@@ -129,7 +129,7 @@
               {% if c.active_progress.is_some() %}
                 <button type="button" class="btn btn-sm" disabled title="Backup already in progress">Running</button>
               {% else if c.online %}
-                <button type="button" class="btn btn-sm" data-toast="Mock: Started incremental file backup on {{ c.name }}">Incr</button>
+                <button type="submit" form="row-incr-{{ c.id }}" class="btn btn-sm">Incr</button>
               {% else %}
                 <button type="button" class="btn btn-sm" disabled title="Client is currently offline">Offline</button>
               {% endif %}
@@ -142,4 +142,13 @@
     </div>
   </div>
 </form>
+
+{% for c in clients %}
+{% if c.online && c.active_progress.is_none() %}
+<form id="row-incr-{{ c.id }}" method="post" action="/clients/{{ c.id }}/backup" style="display:none">
+  <input type="hidden" name="backup_type" value="incr_file" />
+  <input type="hidden" name="return_to" value="/clients" />
+</form>
+{% endif %}
+{% endfor %}
 {% endblock %}

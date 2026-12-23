@@ -11,6 +11,12 @@
   <input type="search" class="input" placeholder="Search active &amp; recent activities…" data-filter-table="active-jobs-table,activities-table" aria-label="Search activities" style="min-width:230px" />
 </div>
 
+{% if !notice_banner.is_empty() %}
+<div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+  {{ notice_banner }}
+</div>
+{% endif %}
+
 <div id="activities-live" data-live-poll="/activities" data-live-interval="3000" style="display:flex;flex-direction:column;gap:16px">
 <div class="card">
   <div class="card-header">
@@ -39,9 +45,13 @@
           <td class="mono nowrap">{{ j.eta }}</td>
           <td class="mono nowrap">{{ j.queue_files }}</td>
           <td class="nowrap" style="text-align:right">
-            <a href="/logs?log=101" class="btn btn-sm">Log</a>
-            <button type="button" class="btn btn-sm" data-toast="Mock: Paused job #{{ j.id }}">Pause</button>
-            <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Stop requested for job #{{ j.id }}">Stop</button>
+            <a href="/clients/{{ j.client_id }}?tab=logs" class="btn btn-sm">Logs</a>
+            <form method="post" action="/activities/stop" data-confirm="Stop active backup job #{{ j.id }} on {{ j.client_name }}?" style="display:inline">
+              <input type="hidden" name="client_id" value="{{ j.client_id }}" />
+              <input type="hidden" name="job_id" value="{{ j.id }}" />
+              <input type="hidden" name="return_to" value="/activities" />
+              <button type="submit" class="btn btn-sm btn-danger">Stop</button>
+            </form>
           </td>
         </tr>
         {% endfor %}

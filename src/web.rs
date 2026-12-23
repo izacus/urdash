@@ -110,6 +110,7 @@ struct DashboardTemplate<'a> {
     health_summary: String,
     recent_errors_7d: u32,
     clamped_used_pct: f64,
+    notice_banner: String,
     active_jobs: &'a [ActiveJob],
     clients: Vec<Client>,
     recent_activities: &'a [ActivityItem],
@@ -136,6 +137,7 @@ struct AddClientTemplate<'a> {
     overview: &'a ServerOverview,
     clients_count: usize,
     active_jobs_count: usize,
+    notice_banner: String,
     groups: &'a [GroupInfo],
 }
 
@@ -177,6 +179,7 @@ struct ClientDetailTemplate<'a> {
     current_path: String,
     current_encoded_path: String,
     restore_banner: String,
+    notice_banner: String,
     breadcrumbs: Vec<Breadcrumb>,
     files: Vec<FileEntry>,
     client_storage_svg: String,
@@ -190,6 +193,7 @@ struct ActivitiesTemplate<'a> {
     overview: &'a ServerOverview,
     clients_count: usize,
     active_jobs_count: usize,
+    notice_banner: String,
     active_jobs: &'a [ActiveJob],
     activities: &'a [ActivityItem],
 }
@@ -228,6 +232,9 @@ struct StorageTemplate<'a> {
     overview: &'a ServerOverview,
     clients_count: usize,
     active_jobs_count: usize,
+    notice_banner: String,
+    total_file_human: String,
+    total_image_human: String,
     client_rows: Vec<ClientStorageRow>,
     storage_svg: String,
     trend_start_label: String,
@@ -274,12 +281,18 @@ struct ErrorTemplate<'a> {
     message: String,
 }
 
+#[derive(Deserialize, Default)]
+struct NoticeQuery {
+    notice: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ClientsQuery {
     bulk: Option<String>,
     count: Option<usize>,
     skipped: Option<usize>,
     btype: Option<String>,
+    notice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -289,6 +302,41 @@ struct ClientDetailQuery {
     path: Option<String>,
     restore: Option<String>,
     restored_path: Option<String>,
+    notice: Option<String>,
+    saved: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ClientBackupForm {
+    backup_type: String,
+    return_to: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StopJobForm {
+    client_id: u64,
+    job_id: u64,
+    return_to: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DeleteBackupForm {
+    is_image: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AddClientForm {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct AddExtraClientForm {
+    hostname: String,
+}
+
+#[derive(Deserialize)]
+struct GroupNameForm {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -318,6 +366,7 @@ struct SettingsQuery {
     scope: Option<String>,
     target: Option<String>,
     saved: Option<String>,
+    notice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -425,6 +474,89 @@ fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
     crumbs
 }
 
+fn safe_return_path(raw: Option<&str>, fallback: &str) -> String {
+    match raw {
+        Some(s) if s.starts_with('/') && !s.starts_with("//") && !s.contains('\\') && !s.chars().any(|c| c.is_control()) => {
+            s.to_string()
+        }
+        _ => fallback.to_string(),
+    }
+}
+
+fn append_query_param(base: &str, key: &str, value: &str) -> String {
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}{key}={}", encode_uri_component(value))
+}
+
+fn notice_text(code: Option<&str>) -> String {
+    match code {
+        Some("backup_ok") => "Backup started on UrBackup server.".into(),
+        Some("backup_mock") => "Mock mode: Backup simulated. Set URBACKUP_URL to trigger on a live server.".into(),
+        Some("backup_err") => "Failed to start backup on UrBackup server.".into(),
+        Some("stop_ok") => "Stop request sent to UrBackup server.".into(),
+        Some("stop_mock") => "Mock mode: Stop request simulated. Set URBACKUP_URL to stop jobs on a live server.".into(),
+        Some("stop_err") => "Failed to stop job on UrBackup server.".into(),
+        Some("add_ok") => "Client registered on UrBackup server.".into(),
+        Some("add_mock") => "Mock mode: Client registration simulated. Set URBACKUP_URL to add clients on a live server.".into(),
+        Some("add_err") => "Failed to register client on UrBackup server.".into(),
+        Some("extra_ok") => "Discovery target added on UrBackup server.".into(),
+        Some("extra_mock") => "Mock mode: Discovery target simulated. Set URBACKUP_URL to add targets on a live server.".into(),
+        Some("extra_err") => "Failed to add discovery target on UrBackup server.".into(),
+        Some("delete_ok") => "Backup snapshot marked for deletion on UrBackup server.".into(),
+        Some("delete_mock") => "Mock mode: Backup deletion simulated. Set URBACKUP_URL to delete snapshots on a live server.".into(),
+        Some("delete_err") => "Failed to delete backup snapshot on UrBackup server.".into(),
+        Some("recalc_ok") => "Storage statistics recalculation queued on UrBackup server.".into(),
+        Some("recalc_mock") => "Mock mode: Storage recalculation simulated. Set URBACKUP_URL to run on a live server.".into(),
+        Some("recalc_err") => "Failed to trigger statistics recalculation on UrBackup server.".into(),
+        Some("group_ok") => "Client group created on UrBackup server.".into(),
+        Some("group_mock") => "Mock mode: Group creation simulated. Set URBACKUP_URL to create groups on a live server.".into(),
+        Some("group_err") => "Failed to create client group on UrBackup server.".into(),
+        Some("group_del_ok") => "Client group deleted on UrBackup server.".into(),
+        Some("group_del_mock") => "Mock mode: Group deletion simulated. Set URBACKUP_URL to delete groups on a live server.".into(),
+        Some("group_del_err") => "Failed to delete client group on UrBackup server.".into(),
+        Some("auth") => "Sign in at /login first to perform actions on the live UrBackup server.".into(),
+        _ => String::new(),
+    }
+}
+
+fn apply_live_settings(
+    mut fields: Vec<SettingField>,
+    live_map: &serde_json::Map<String, serde_json::Value>,
+    scope_label: &str,
+) -> Vec<SettingField> {
+    if live_map.is_empty() {
+        return fields;
+    }
+    for f in &mut fields {
+        if let Some(v) = live_map.get(&f.key) {
+            let rendered = match v {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Number(n) => n.to_string(),
+                _ => continue,
+            };
+            f.value = if f.kind == "list" {
+                api::v2_5::dto::split_semicolon_patterns(&rendered).join("\n")
+            } else {
+                rendered
+            };
+            // Check UrBackup *_use flag if present (1 = overridden on this scope)
+            let use_key = format!("{}_use", f.key);
+            if let Some(use_val) = live_map.get(&use_key) {
+                let overridden = matches!(
+                    use_val,
+                    serde_json::Value::Number(n) if n.as_i64() == Some(1)
+                ) || matches!(use_val, serde_json::Value::Bool(true));
+                f.is_overridden = overridden;
+                if overridden {
+                    f.source_label = format!("Overridden on {scope_label}");
+                }
+            }
+        }
+    }
+    fields
+}
+
 struct LiveContext {
     store: MockStore,
     live: Option<(Arc<dyn UrBackupApi>, String)>,
@@ -475,7 +607,7 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         }
     };
 
-    let (active_jobs, activities) = progress_res.unwrap_or_default();
+    let (active_jobs, mut activities) = progress_res.unwrap_or_default();
     let usage_rows = usage_res.unwrap_or_default();
     let storage_series_day = graph_res.unwrap_or_default();
     let mut logs = logs_res.unwrap_or_default();
@@ -487,11 +619,18 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
     let total_gb = total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
 
     let mut clients = status.clients;
-    // Resolve client_id on live logs (UrBackup's a=logs omits clientid and sends name)
+    // Resolve client_id on live logs & activities (UrBackup omits clientid in some payloads)
     for l in &mut logs {
         if l.client_id == 0 {
             if let Some(c) = clients.iter().find(|c| c.name == l.client_name) {
                 l.client_id = c.id;
+            }
+        }
+    }
+    for a in &mut activities {
+        if a.client_id == 0 {
+            if let Some(c) = clients.iter().find(|c| c.name == a.client_name) {
+                a.client_id = c.id;
             }
         }
     }
@@ -567,7 +706,11 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
     })
 }
 
-async fn dashboard(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn dashboard(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<NoticeQuery>,
+) -> Response {
     let ctx = match resolve_context(&state, &headers).await {
         Ok(c) => c,
         Err(resp) => return resp,
@@ -611,6 +754,7 @@ async fn dashboard(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
         health_summary,
         recent_errors_7d,
         clamped_used_pct: store.overview.used_pct.clamp(0.0, 100.0),
+        notice_banner: notice_text(q.notice.as_deref()),
         active_jobs: &store.active_jobs,
         clients: sorted_clients,
         recent_activities: &store.activities[..recent_end],
@@ -652,7 +796,7 @@ async fn clients(
         ),
         Some("auth") => "Sign in at /login first to trigger backups on the live UrBackup server.".into(),
         Some("err") => "One or more backup triggers failed on the UrBackup server.".into(),
-        _ => String::new(),
+        _ => notice_text(q.notice.as_deref()),
     };
 
     HtmlTemplate(ClientsTemplate {
@@ -701,18 +845,17 @@ async fn clients_bulk_backup_post(
         return (StatusCode::BAD_REQUEST, "Select at least one client").into_response();
     }
 
-    let store = &state.mock;
-    let mut eligible: Vec<u64> = Vec::new();
-    let mut skipped: usize = 0;
-    for cid in &client_ids {
-        match store.client_by_id(*cid) {
-            Some(c) if c.online && c.active_progress.is_none() => eligible.push(*cid),
-            Some(_) => skipped += 1,
-            None => {}
-        }
-    }
-
     let Some(api) = &state.api else {
+        let store = &state.mock;
+        let mut eligible: Vec<u64> = Vec::new();
+        let mut skipped: usize = 0;
+        for cid in &client_ids {
+            match store.client_by_id(*cid) {
+                Some(c) if c.online && c.active_progress.is_none() => eligible.push(*cid),
+                Some(_) => skipped += 1,
+                None => {}
+            }
+        }
         return Redirect::to(&format!(
             "/clients?bulk=mock&btype={backup_type}&count={}&skipped={skipped}",
             eligible.len()
@@ -728,6 +871,38 @@ async fn clients_bulk_backup_post(
     };
 
     let secure = is_request_https(&headers, state.server_tls);
+    // Validate eligibility against live UrBackup status + active jobs (never state.mock)
+    let (status_res, progress_res) = tokio::join!(
+        api.status(&session.ses),
+        api.progress(&session.ses),
+    );
+    let status = match status_res {
+        Ok(s) => s,
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            return res;
+        }
+        Err(_) => {
+            return Redirect::to(&format!("/clients?bulk=err&btype={backup_type}&count=0&skipped=0"))
+                .into_response();
+        }
+    };
+    let (active_jobs, _) = progress_res.unwrap_or_default();
+    let mut eligible: Vec<u64> = Vec::new();
+    let mut skipped: usize = 0;
+    for cid in &client_ids {
+        match status.clients.iter().find(|c| c.id == *cid) {
+            Some(c) if c.online && !active_jobs.iter().any(|j| j.client_id == *cid) => {
+                eligible.push(*cid);
+            }
+            Some(_) => skipped += 1,
+            None => {}
+        }
+    }
+
     let mut started = 0usize;
     let mut had_err = false;
     for cid in eligible {
@@ -750,7 +925,78 @@ async fn clients_bulk_backup_post(
     .into_response()
 }
 
-async fn add_client(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn client_backup_post(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<u64>,
+    headers: HeaderMap,
+    Form(form): Form<ClientBackupForm>,
+) -> Response {
+    let kind = match form.backup_type.as_str() {
+        "incr_file" => BackupTriggerKind::IncrFile,
+        "full_file" => BackupTriggerKind::FullFile,
+        "incr_image" => BackupTriggerKind::IncrImage,
+        "full_image" => BackupTriggerKind::FullImage,
+        _ => return (StatusCode::BAD_REQUEST, "Invalid backup_type").into_response(),
+    };
+    let ret = safe_return_path(form.return_to.as_deref(), &format!("/clients/{id}"));
+
+    let Some(api) = &state.api else {
+        return Redirect::to(&append_query_param(&ret, "notice", "backup_mock")).into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to(&append_query_param(&ret, "notice", "auth")).into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to(&append_query_param(&ret, "notice", "auth")).into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.start_backup(&session.ses, id, kind).await {
+        Ok(()) => Redirect::to(&append_query_param(&ret, "notice", "backup_ok")).into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to(&append_query_param(&ret, "notice", "backup_err")).into_response(),
+    }
+}
+
+async fn activities_stop_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<StopJobForm>,
+) -> Response {
+    let ret = safe_return_path(form.return_to.as_deref(), "/activities");
+    let Some(api) = &state.api else {
+        return Redirect::to(&append_query_param(&ret, "notice", "stop_mock")).into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to(&append_query_param(&ret, "notice", "auth")).into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to(&append_query_param(&ret, "notice", "auth")).into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.stop_backup(&session.ses, form.client_id, form.job_id).await {
+        Ok(()) => Redirect::to(&append_query_param(&ret, "notice", "stop_ok")).into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to(&append_query_param(&ret, "notice", "stop_err")).into_response(),
+    }
+}
+
+async fn add_client(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<NoticeQuery>,
+) -> Response {
     let ctx = match resolve_context(&state, &headers).await {
         Ok(c) => c,
         Err(resp) => return resp,
@@ -761,9 +1007,74 @@ async fn add_client(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
+        notice_banner: notice_text(q.notice.as_deref()),
         groups: &store.groups,
     })
     .into_response()
+}
+
+async fn add_client_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<AddClientForm>,
+) -> Response {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Client name is required").into_response();
+    }
+    let Some(api) = &state.api else {
+        return Redirect::to("/clients/add?notice=add_mock").into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to("/clients/add?notice=auth").into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to("/clients/add?notice=auth").into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.add_client(&session.ses, name).await {
+        Ok(()) => Redirect::to("/clients/add?notice=add_ok").into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to("/clients/add?notice=add_err").into_response(),
+    }
+}
+
+async fn add_extra_client_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<AddExtraClientForm>,
+) -> Response {
+    let host = form.hostname.trim();
+    if host.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Hostname or IP is required").into_response();
+    }
+    let Some(api) = &state.api else {
+        return Redirect::to("/clients/add?notice=extra_mock").into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to("/clients/add?notice=auth").into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to("/clients/add?notice=auth").into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.add_extra_client(&session.ses, host).await {
+        Ok(()) => Redirect::to("/clients/add?notice=extra_ok").into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to("/clients/add?notice=extra_err").into_response(),
+    }
 }
 
 async fn client_detail(
@@ -874,9 +1185,31 @@ async fn client_detail(
     } else {
         store.files_for_client_path(client, &clean_path)
     };
-    let client_series = store.client_storage_series(client);
+    let client_series = if let Some((api, ses)) = &ctx.live {
+        let live_pts = api.usage_graph(ses, "day", Some(id)).await.unwrap_or_default();
+        if live_pts.len() >= 2 {
+            live_pts
+        } else {
+            store.client_storage_series(client)
+        }
+    } else {
+        store.client_storage_series(client)
+    };
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
-    let setting_sections = group_settings_by_category(store.effective_settings_for(client));
+    let mut client_fields = store.effective_settings_for(client);
+    if let Some((api, ses)) = &ctx.live {
+        if let Ok(live_map) = api.get_settings(ses, &SettingsScope::Client(id)).await {
+            client_fields = apply_live_settings(client_fields, &live_map, &client.name);
+        }
+    }
+    let setting_sections = group_settings_by_category(client_fields);
+    let notice_banner = match q.saved.as_deref() {
+        Some("ok") => "Client settings saved to UrBackup server.".into(),
+        Some("mock") => "Mock mode is read-only — set URBACKUP_URL to save changes to a live UrBackup server.".into(),
+        Some("auth") => "Sign in at /login first to save settings to the live UrBackup server.".into(),
+        Some("err") => "Failed to save client settings to UrBackup server.".into(),
+        _ => notice_text(q.notice.as_deref()),
+    };
 
     HtmlTemplate(ClientDetailTemplate {
         active_nav: "clients",
@@ -894,6 +1227,7 @@ async fn client_detail(
         current_path: clean_path,
         current_encoded_path,
         restore_banner,
+        notice_banner,
         breadcrumbs,
         files,
         client_storage_svg,
@@ -931,6 +1265,86 @@ async fn client_restore_post(
     headers: HeaderMap,
     Form(form): Form<RestoreForm>,
 ) -> Response {
+    let clean_path = sanitize_path(form.path.as_deref().unwrap_or(""));
+    let enc_path = encode_uri_component(&clean_path);
+    let clean_return = sanitize_path(form.return_path.as_deref().unwrap_or(""));
+    let enc_return = encode_uri_component(&clean_return);
+    let mode = form.mode.as_deref().unwrap_or("original");
+
+    let return_param = if enc_return.is_empty() {
+        String::new()
+    } else {
+        format!("&path={enc_return}")
+    };
+    let redirect_base = format!(
+        "/clients/{id}?tab=backups&backup={}{return_param}&restored_path={enc_path}&restore=",
+        form.backup_id
+    );
+
+    if let Some(api) = &state.api {
+        let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+            return Redirect::to(&format!("{redirect_base}auth")).into_response();
+        };
+        let Some(session) = state.sessions.get(&cookie_id) else {
+            return Redirect::to(&format!("{redirect_base}auth")).into_response();
+        };
+        let secure = is_request_https(&headers, state.server_tls);
+        let (status_res, backups_res) = tokio::join!(
+            api.status(&session.ses),
+            api.client_backups(&session.ses, id),
+        );
+        let status = match status_res {
+            Ok(s) => s,
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                return res;
+            }
+            Err(_) => return Redirect::to(&format!("{redirect_base}err")).into_response(),
+        };
+        let Some(client) = status.clients.iter().find(|c| c.id == id) else {
+            return (StatusCode::NOT_FOUND, "Client not found").into_response();
+        };
+        let snapshots = backups_res.unwrap_or_default();
+        if !snapshots.iter().any(|s| s.id == form.backup_id) {
+            return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
+        }
+        if mode == "zip" {
+            return Redirect::to(&format!(
+                "/clients/{id}/download?backup={}&path={enc_path}&zip=1",
+                form.backup_id
+            ))
+            .into_response();
+        }
+        if !client.online {
+            return (
+                StatusCode::CONFLICT,
+                "Client is offline — cannot push restore to original destination; download as .ZIP instead",
+            )
+                .into_response();
+        }
+        let is_dir = form.is_dir.as_deref() != Some("false");
+        let target = RestoreTarget {
+            client_id: id,
+            backup_id: form.backup_id,
+            path: clean_path,
+            is_dir,
+        };
+        return match api.start_restore(&session.ses, &target).await {
+            Ok(()) => Redirect::to(&format!("{redirect_base}ok")).into_response(),
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                res
+            }
+            Err(_) => Redirect::to(&format!("{redirect_base}err")).into_response(),
+        };
+    }
+
     let store = &state.mock;
     let Some(client) = store.client_by_id(id) else {
         return (StatusCode::NOT_FOUND, "Client not found").into_response();
@@ -942,12 +1356,6 @@ async fn client_restore_post(
     if !snapshot_belongs {
         return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
     }
-
-    let clean_path = sanitize_path(form.path.as_deref().unwrap_or(""));
-    let enc_path = encode_uri_component(&clean_path);
-    let clean_return = sanitize_path(form.return_path.as_deref().unwrap_or(""));
-    let enc_return = encode_uri_component(&clean_return);
-    let mode = form.mode.as_deref().unwrap_or("original");
 
     if mode == "zip" {
         return Redirect::to(&format!(
@@ -965,47 +1373,7 @@ async fn client_restore_post(
             .into_response();
     }
 
-    let is_dir = form.is_dir.as_deref() != Some("false");
-    let target = RestoreTarget {
-        client_id: id,
-        backup_id: form.backup_id,
-        path: clean_path.clone(),
-        is_dir,
-    };
-
-    let return_param = if enc_return.is_empty() {
-        String::new()
-    } else {
-        format!("&path={enc_return}")
-    };
-    let redirect_base = format!(
-        "/clients/{id}?tab=backups&backup={}{return_param}&restored_path={enc_path}&restore=",
-        form.backup_id
-    );
-
-    let Some(api) = &state.api else {
-        return Redirect::to(&format!("{redirect_base}mock")).into_response();
-    };
-
-    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
-        return Redirect::to(&format!("{redirect_base}auth")).into_response();
-    };
-    let Some(session) = state.sessions.get(&cookie_id) else {
-        return Redirect::to(&format!("{redirect_base}auth")).into_response();
-    };
-
-    let secure = is_request_https(&headers, state.server_tls);
-    match api.start_restore(&session.ses, &target).await {
-        Ok(()) => Redirect::to(&format!("{redirect_base}ok")).into_response(),
-        Err(api::ApiError::SessionExpired) => {
-            state.sessions.remove(&cookie_id);
-            let mut res = Redirect::to("/login").into_response();
-            res.headers_mut()
-                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
-            res
-        }
-        Err(_) => Redirect::to(&format!("{redirect_base}err")).into_response(),
-    }
+    Redirect::to(&format!("{redirect_base}mock")).into_response()
 }
 
 async fn client_download_get(
@@ -1014,6 +1382,72 @@ async fn client_download_get(
     headers: HeaderMap,
     Query(q): Query<DownloadQuery>,
 ) -> Response {
+    let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
+    let as_zip = q.zip.unwrap_or(1) != 0;
+
+    if let Some(api) = &state.api {
+        let secure = is_request_https(&headers, state.server_tls);
+        let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+            return Redirect::to("/login").into_response();
+        };
+        let Some(session) = state.sessions.get(&cookie_id) else {
+            return Redirect::to("/login").into_response();
+        };
+        let (status_res, backups_res) = tokio::join!(
+            api.status(&session.ses),
+            api.client_backups(&session.ses, id),
+        );
+        let status = match status_res {
+            Ok(s) => s,
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                return res;
+            }
+            Err(err) => {
+                return (StatusCode::BAD_GATEWAY, format!("Upstream UrBackup error: {err}"))
+                    .into_response();
+            }
+        };
+        let Some(client) = status.clients.iter().find(|c| c.id == id) else {
+            return (StatusCode::NOT_FOUND, "Client not found").into_response();
+        };
+        let snapshots = backups_res.unwrap_or_default();
+        if !snapshots.iter().any(|s| s.id == q.backup) {
+            return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
+        }
+        let target = RestoreTarget {
+            client_id: id,
+            backup_id: q.backup,
+            path: clean_path.clone(),
+            is_dir: as_zip,
+        };
+        let filename = safe_download_filename(&client.name, q.backup, &clean_path, as_zip);
+        return match api.download_file(&session.ses, &target, as_zip).await {
+            Ok((content_type, bytes)) => (
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{filename}\""),
+                    ),
+                ],
+                bytes,
+            )
+                .into_response(),
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                res
+            }
+            Err(err) => (StatusCode::BAD_GATEWAY, format!("Download failed: {err}")).into_response(),
+        };
+    }
+
     let store = &state.mock;
     let Some(client) = store.client_by_id(id) else {
         return (StatusCode::NOT_FOUND, "Client not found").into_response();
@@ -1024,25 +1458,6 @@ async fn client_download_get(
         .any(|s| s.id == q.backup && s.client_id == id);
     if !snapshot_belongs {
         return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
-    }
-
-    let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
-    let as_zip = q.zip.unwrap_or(1) != 0;
-
-    if let Some(api) = &state.api {
-        let Some(session) =
-            extract_cookie(&headers, COOKIE_NAME).and_then(|cid| state.sessions.get(&cid))
-        else {
-            return Redirect::to("/login").into_response();
-        };
-        let target = RestoreTarget {
-            client_id: id,
-            backup_id: q.backup,
-            path: clean_path,
-            is_dir: as_zip,
-        };
-        let url = api.build_download_url(&session.ses, &target, as_zip);
-        return Redirect::temporary(&url).into_response();
     }
 
     let filename = safe_download_filename(&client.name, q.backup, &clean_path, as_zip);
@@ -1068,7 +1483,42 @@ async fn client_download_get(
         .into_response()
 }
 
-async fn activities(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn client_backup_delete_post(
+    State(state): State<Arc<AppState>>,
+    Path((id, backup_id)): Path<(u64, u64)>,
+    headers: HeaderMap,
+    Form(form): Form<DeleteBackupForm>,
+) -> Response {
+    let ret = format!("/clients/{id}?tab=backups");
+    let is_image = form.is_image.as_deref() == Some("true");
+    let Some(api) = &state.api else {
+        return Redirect::to(&append_query_param(&ret, "notice", "delete_mock")).into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to(&append_query_param(&ret, "notice", "auth")).into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to(&append_query_param(&ret, "notice", "auth")).into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.delete_backup(&session.ses, id, backup_id, is_image).await {
+        Ok(()) => Redirect::to(&append_query_param(&ret, "notice", "delete_ok")).into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to(&append_query_param(&ret, "notice", "delete_err")).into_response(),
+    }
+}
+
+async fn activities(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<NoticeQuery>,
+) -> Response {
     let ctx = match resolve_context(&state, &headers).await {
         Ok(c) => c,
         Err(resp) => return resp,
@@ -1079,6 +1529,7 @@ async fn activities(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
+        notice_banner: notice_text(q.notice.as_deref()),
         active_jobs: &store.active_jobs,
         activities: &store.activities,
     })
@@ -1245,7 +1696,11 @@ fn render_sparkline_svg(points: &[StoragePoint], grad_id: &str) -> String {
     )
 }
 
-async fn storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn storage(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<NoticeQuery>,
+) -> Response {
     let ctx = match resolve_context(&state, &headers).await {
         Ok(c) => c,
         Err(resp) => return resp,
@@ -1253,6 +1708,10 @@ async fn storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Resp
     let store = &ctx.store;
     let (trend_start_label, trend_min_label, trend_end_label) =
         trend_labels(&store.storage_series_day);
+    let total_file_bytes: u64 = store.clients.iter().map(|c| c.file_storage_bytes).sum();
+    let total_image_bytes: u64 = store.clients.iter().map(|c| c.image_storage_bytes).sum();
+    let total_file_human = api::v2_5::dto::format_bytes(total_file_bytes as i64);
+    let total_image_human = api::v2_5::dto::format_bytes(total_image_bytes as i64);
     let client_rows: Vec<ClientStorageRow> = store
         .clients
         .iter()
@@ -1280,6 +1739,9 @@ async fn storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Resp
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
+        notice_banner: notice_text(q.notice.as_deref()),
+        total_file_human,
+        total_image_human,
         client_rows,
         storage_svg: render_storage_svg(&store.storage_series_day, 180.0, "storageAreaGrad"),
         trend_start_label,
@@ -1287,6 +1749,33 @@ async fn storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Resp
         trend_end_label,
     })
     .into_response()
+}
+
+async fn storage_recalculate_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(api) = &state.api else {
+        return Redirect::to("/storage?notice=recalc_mock").into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to("/storage?notice=auth").into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to("/storage?notice=auth").into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.recalculate_stats(&session.ses).await {
+        Ok(()) => Redirect::to("/storage?notice=recalc_ok").into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to("/storage?notice=recalc_err").into_response(),
+    }
 }
 
 async fn settings(
@@ -1374,12 +1863,27 @@ async fn settings(
             ),
         };
 
+    let mut fields = fields;
+    if let Some((api, ses)) = &ctx.live {
+        let api_scope = match active_scope.as_str() {
+            "group" => SettingsScope::Group(scope_target.clone()),
+            "client" => scope_target
+                .parse::<u64>()
+                .map(SettingsScope::Client)
+                .unwrap_or(SettingsScope::Server),
+            _ => SettingsScope::Server,
+        };
+        if let Ok(live_map) = api.get_settings(ses, &api_scope).await {
+            fields = apply_live_settings(fields, &live_map, &scope_name);
+        }
+    }
+
     let save_banner = match q.saved.as_deref() {
         Some("ok") => "Settings saved to UrBackup server.".into(),
         Some("mock") => "Mock mode is read-only — set URBACKUP_URL to save changes to a live UrBackup server.".into(),
         Some("auth") => "Sign in at /login first to save settings to the live UrBackup server.".into(),
         Some("err") => "Failed to save settings to UrBackup server. Check server connectivity and permissions.".into(),
-        _ => String::new(),
+        _ => notice_text(q.notice.as_deref()),
     };
 
     HtmlTemplate(SettingsTemplate {
@@ -1409,6 +1913,7 @@ async fn settings_post(
 ) -> Response {
     let scope_str = form.remove("_scope").unwrap_or_else(|| "server".into());
     let target_str = form.remove("_target").unwrap_or_default();
+    let custom_return = form.remove("_return");
 
     let scope = match scope_str.as_str() {
         "group" if !target_str.is_empty() => SettingsScope::Group(target_str.clone()),
@@ -1419,30 +1924,32 @@ async fn settings_post(
         _ => SettingsScope::Server,
     };
 
-    let redirect_base = match &scope {
-        SettingsScope::Server => "/settings?saved=".to_string(),
+    let default_return = match &scope {
+        SettingsScope::Server => "/settings".to_string(),
         SettingsScope::Group(g) => {
-            format!("/settings?scope=group&target={}&saved=", encode_uri_component(g))
+            format!("/settings?scope=group&target={}", encode_uri_component(g))
         }
-        SettingsScope::Client(cid) => format!("/settings?scope=client&target={cid}&saved="),
+        SettingsScope::Client(cid) => format!("/settings?scope=client&target={cid}"),
     };
+    let return_base = safe_return_path(custom_return.as_deref(), &default_return);
 
     // Mock mode stays intentionally stateless (no persistence)
     let Some(api) = &state.api else {
-        return Redirect::to(&format!("{redirect_base}mock")).into_response();
+        return Redirect::to(&append_query_param(&return_base, "saved", "mock")).into_response();
     };
 
     let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
-        return Redirect::to(&format!("{redirect_base}auth")).into_response();
+        return Redirect::to(&append_query_param(&return_base, "saved", "auth")).into_response();
     };
     let Some(session) = state.sessions.get(&cookie_id) else {
-        return Redirect::to(&format!("{redirect_base}auth")).into_response();
+        return Redirect::to(&append_query_param(&return_base, "saved", "auth")).into_response();
     };
 
     let secure = is_request_https(&headers, state.server_tls);
     match api.save_settings(&session.ses, &scope, &form).await {
         Ok(()) => {
-            let mut res = Redirect::to(&format!("{redirect_base}ok")).into_response();
+            let mut res =
+                Redirect::to(&append_query_param(&return_base, "saved", "ok")).into_response();
             // Refresh sliding cookie Max-Age to mirror UrBackup's active session window
             res.headers_mut().insert(
                 header::SET_COOKIE,
@@ -1457,8 +1964,108 @@ async fn settings_post(
                 .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
             res
         }
-        Err(_) => Redirect::to(&format!("{redirect_base}err")).into_response(),
+        Err(_) => Redirect::to(&append_query_param(&return_base, "saved", "err")).into_response(),
     }
+}
+
+async fn settings_group_create_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<GroupNameForm>,
+) -> Response {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Group name is required").into_response();
+    }
+    let Some(api) = &state.api else {
+        return Redirect::to("/settings?scope=group&notice=group_mock").into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to("/settings?scope=group&notice=auth").into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to("/settings?scope=group&notice=auth").into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.create_group(&session.ses, name).await {
+        Ok(()) => Redirect::to(&format!(
+            "/settings?scope=group&target={}&notice=group_ok",
+            encode_uri_component(name)
+        ))
+        .into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to("/settings?scope=group&notice=group_err").into_response(),
+    }
+}
+
+async fn settings_group_delete_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(form): Form<GroupNameForm>,
+) -> Response {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Group name is required").into_response();
+    }
+    let Some(api) = &state.api else {
+        return Redirect::to("/settings?scope=group&notice=group_del_mock").into_response();
+    };
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to("/settings?scope=group&notice=auth").into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to("/settings?scope=group&notice=auth").into_response();
+    };
+    let secure = is_request_https(&headers, state.server_tls);
+    match api.delete_group(&session.ses, name).await {
+        Ok(()) => Redirect::to("/settings?scope=group&notice=group_del_ok").into_response(),
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
+        Err(_) => Redirect::to("/settings?scope=group&notice=group_del_err").into_response(),
+    }
+}
+
+async fn search_index_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(_) => {
+            return (
+                [(header::CONTENT_TYPE, "application/json")],
+                "[]".to_string(),
+            )
+                .into_response();
+        }
+    };
+    let items: Vec<serde_json::Value> = ctx
+        .store
+        .clients
+        .iter()
+        .map(|c| {
+            let hint = if c.online {
+                c.group.clone()
+            } else {
+                format!("{} · Offline", c.group)
+            };
+            serde_json::json!({
+                "label": format!("Client: {}", c.name),
+                "hint": hint,
+                "url": format!("/clients/{}", c.id),
+            })
+        })
+        .collect();
+    let json_body = serde_json::to_string(&items).unwrap_or_else(|_| "[]".into());
+    ([(header::CONTENT_TYPE, "application/json")], json_body).into_response()
 }
 
 async fn login_get(State(state): State<Arc<AppState>>) -> Response {
@@ -1517,14 +2124,28 @@ async fn logout_post(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
 }
 
 async fn not_found(State(state): State<Arc<AppState>>) -> Response {
-    let store = &state.mock;
+    let mut overview = state.mock.overview.clone();
+    let (clients_count, active_jobs_count) = if let Some(api) = &state.api {
+        overview.mock_mode = false;
+        overview.server_host = api
+            .base_url()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("urbackup")
+            .to_string();
+        (0, 0)
+    } else {
+        (state.mock.clients.len(), state.mock.active_jobs.len())
+    };
     (
         StatusCode::NOT_FOUND,
         HtmlTemplate(ErrorTemplate {
             active_nav: "",
-            overview: &store.overview,
-            clients_count: store.clients.len(),
-            active_jobs_count: store.active_jobs.len(),
+            overview: &overview,
+            clients_count,
+            active_jobs_count,
             status_code: 404,
             heading: "Page Not Found",
             message: "The requested route does not exist.".into(),
@@ -1575,17 +2196,28 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/", get(dashboard))
         .route("/login", get(login_get).post(login_post))
         .route("/logout", post(logout_post))
+        .route("/api/search-index", get(search_index_get))
         .route("/clients", get(clients))
         .route("/clients/bulk-backup", post(clients_bulk_backup_post))
-        .route("/clients/add", get(add_client))
+        .route("/clients/add", get(add_client).post(add_client_post))
+        .route("/clients/add-extra", post(add_extra_client_post))
         .route("/clients/{id}", get(client_detail))
+        .route("/clients/{id}/backup", post(client_backup_post))
         .route("/clients/{id}/restore", post(client_restore_post))
         .route("/clients/{id}/download", get(client_download_get))
+        .route(
+            "/clients/{id}/backups/{backup_id}/delete",
+            post(client_backup_delete_post),
+        )
         .route("/activities", get(activities))
+        .route("/activities/stop", post(activities_stop_post))
         .route("/logs", get(logs))
         .route("/logs/inspector", get(logs_inspector))
         .route("/storage", get(storage))
+        .route("/storage/recalculate", post(storage_recalculate_post))
         .route("/settings", get(settings).post(settings_post))
+        .route("/settings/groups", post(settings_group_create_post))
+        .route("/settings/groups/delete", post(settings_group_delete_post))
         .route("/static/{*path}", get(static_handler))
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))

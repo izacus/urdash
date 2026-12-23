@@ -54,6 +54,7 @@
             {% if f.kind == "list" %}
               <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea">{{ f.value }}</textarea>
             {% else if f.kind == "bool" %}
+              <input type="hidden" name="{{ f.key }}" value="false" />
               <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
                 <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} /> Enabled
               </label>
@@ -76,14 +77,17 @@
     {% if active_scope == "group" %}
       <div class="card-header">
         <h2 class="card-title">Groups</h2>
-        <button type="button" class="btn btn-sm" data-toast="Mock: Create new client group">+ New</button>
       </div>
+      <form method="post" action="/settings/groups" style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;gap:6px">
+        <input name="name" class="input" style="flex:1;min-width:0" placeholder="New group name…" required aria-label="New group name" />
+        <button type="submit" class="btn btn-sm btn-primary">+ New</button>
+      </form>
       <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
         <input type="search" class="input" style="width:100%" placeholder="Filter groups…" data-filter-list="scope-picker-list" aria-label="Filter groups" />
       </div>
       <div id="scope-picker-list" class="scope-list">
         {% for g in groups %}
-        <a href="/settings?scope=group&amp;target={{ g.name }}" class="scope-list-item {% if scope_name == g.name %}active{% endif %}">
+        <a href="/settings?scope=group&amp;target={{ g.encoded_name() }}" class="scope-list-item {% if scope_name == g.name %}active{% endif %}">
           <div style="min-width:0">
             <div style="font-weight:600">{{ g.name }}</div>
             <div class="faint" style="font-size:11.5px">{{ g.members.len() }} clients</div>
@@ -126,7 +130,10 @@
     <div class="card">
       <div class="card-header">
         <h2 class="card-title">Group Membership · {{ grp.name }}</h2>
-        <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Delete group {{ grp.name }}">Delete Group</button>
+        <form method="post" action="/settings/groups/delete" data-confirm="Delete client group {{ grp.name }}? Clients in this group will fall back to default settings." style="display:inline">
+          <input type="hidden" name="name" value="{{ grp.name }}" />
+          <button type="submit" class="btn btn-sm btn-danger">Delete Group</button>
+        </form>
       </div>
       <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
         <p class="muted" style="margin:0;font-size:12.5px">{{ grp.description }}</p>

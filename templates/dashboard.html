@@ -17,6 +17,12 @@
   </div>
 </div>
 
+{% if !notice_banner.is_empty() %}
+<div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+  {{ notice_banner }}
+</div>
+{% endif %}
+
 <!-- KPI Row (3 balanced, clickable cards) -->
 <div id="dashboard-live" data-live-poll="/" data-live-interval="3000" style="display:flex;flex-direction:column;gap:16px">
 <div class="kpi-grid-3">
@@ -72,7 +78,12 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center">
             <span class="badge badge-accent mono">{{ job.percent }}%</span>
-            <button type="button" class="btn btn-sm btn-danger" data-confirm="Stop active backup job on {{ job.client_name }}?" data-toast="Mock: Stop requested for {{ job.client_name }}">Stop</button>
+            <form method="post" action="/activities/stop" data-confirm="Stop active backup job on {{ job.client_name }}?" style="display:inline">
+              <input type="hidden" name="client_id" value="{{ job.client_id }}" />
+              <input type="hidden" name="job_id" value="{{ job.id }}" />
+              <input type="hidden" name="return_to" value="/" />
+              <button type="submit" class="btn btn-sm btn-danger">Stop</button>
+            </form>
           </div>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>

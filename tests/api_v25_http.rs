@@ -24,7 +24,7 @@ async fn full_v25_http_roundtrip_login_status_settings_save_and_expiry() {
 
     // Valid ses fetches status
     let snap = client.status(&session.ses).await.unwrap();
-    assert_eq!(snap.clients.len(), 1);
+    assert_eq!(snap.clients.len(), 2);
     assert_eq!(snap.clients[0].name, "LiveCharon");
 
     // Save settings serializes multiline exclude_files into UrBackup semicolon format

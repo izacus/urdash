@@ -30,6 +30,12 @@ pub struct Client {
     pub recent_errors: u32,
 }
 
+impl Client {
+    pub fn encoded_group(&self) -> String {
+        crate::mock::encode_uri_component(&self.group)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveJob {
     pub id: u64,
@@ -121,6 +127,12 @@ pub struct GroupInfo {
     pub members: Vec<String>,
     pub description: String,
     pub overrides_count: usize,
+}
+
+impl GroupInfo {
+    pub fn encoded_name(&self) -> String {
+        crate::mock::encode_uri_component(&self.name)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

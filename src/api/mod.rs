@@ -160,9 +160,25 @@ pub trait UrBackupApi: Send + Sync {
         kind: BackupTriggerKind,
     ) -> Result<(), ApiError>;
     async fn stop_backup(&self, ses: &str, client_id: u64, job_id: u64) -> Result<(), ApiError>;
+    async fn delete_backup(
+        &self,
+        ses: &str,
+        client_id: u64,
+        backup_id: u64,
+        is_image: bool,
+    ) -> Result<(), ApiError>;
+    async fn recalculate_stats(&self, ses: &str) -> Result<(), ApiError>;
+    async fn create_group(&self, ses: &str, name: &str) -> Result<(), ApiError>;
+    async fn delete_group(&self, ses: &str, name: &str) -> Result<(), ApiError>;
     async fn add_client(&self, ses: &str, name: &str) -> Result<(), ApiError>;
     async fn add_extra_client(&self, ses: &str, host_or_ip: &str) -> Result<(), ApiError>;
     async fn start_restore(&self, ses: &str, target: &RestoreTarget) -> Result<(), ApiError>;
+    async fn download_file(
+        &self,
+        ses: &str,
+        target: &RestoreTarget,
+        as_zip: bool,
+    ) -> Result<(String, Vec<u8>), ApiError>;
     fn build_download_url(&self, ses: &str, target: &RestoreTarget, as_zip: bool) -> String;
 }
 

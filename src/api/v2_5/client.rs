@@ -371,9 +371,9 @@ impl UrBackupApi for UrBackupV25Client {
                     path: full_path,
                     is_dir: f.dir,
                     size_human: if f.dir { "—".into() } else { format_bytes(f.size) },
-                    created: "—".into(),
+                    created: fmt_unix(f.creat),
                     modified: fmt_unix(f.lm),
-                    accessed: "—".into(),
+                    accessed: fmt_unix(f.access),
                 }
             })
             .collect())
@@ -387,6 +387,11 @@ impl UrBackupApi for UrBackupV25Client {
             req.insert("filter".into(), json!(cid));
         }
         let raw: LogsResponse = self.rpc_post("logs", Some(ses), req).await?;
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let cutoff_7d = now_secs.saturating_sub(7 * 86_400);
         Ok(raw
             .logs
             .into_iter()
@@ -407,6 +412,7 @@ impl UrBackupApi for UrBackupV25Client {
                     }
                     s
                 };
+                let within_7d = l.time.map(|t| t >= cutoff_7d).unwrap_or(false);
                 LogSummary {
                     id: l.id,
                     client_id: l.clientid,
@@ -415,7 +421,7 @@ impl UrBackupApi for UrBackupV25Client {
                     errors: l.errors,
                     warnings: l.warnings,
                     action,
-                    within_7d: true,
+                    within_7d,
                 }
             })
             .collect())
@@ -555,6 +561,48 @@ impl UrBackupApi for UrBackupV25Client {
         Ok(())
     }
 
+    async fn delete_backup(
+        &self,
+        ses: &str,
+        client_id: u64,
+        backup_id: u64,
+        is_image: bool,
+    ) -> Result<(), ApiError> {
+        let mut req = Map::new();
+        req.insert("sa".into(), json!("backups"));
+        req.insert("clientid".into(), json!(client_id));
+        if is_image {
+            req.insert("delete_now_image".into(), json!(backup_id));
+        } else {
+            req.insert("delete_now".into(), json!(backup_id));
+        }
+        let _: Value = self.rpc_post("backups", Some(ses), req).await?;
+        Ok(())
+    }
+
+    async fn recalculate_stats(&self, ses: &str) -> Result<(), ApiError> {
+        let mut req = Map::new();
+        req.insert("recalc".into(), json!(1));
+        let _: Value = self.rpc_post("usage", Some(ses), req).await?;
+        Ok(())
+    }
+
+    async fn create_group(&self, ses: &str, name: &str) -> Result<(), ApiError> {
+        let mut req = Map::new();
+        req.insert("sa".into(), json!("groupadd"));
+        req.insert("name".into(), json!(name));
+        let _: Value = self.rpc_post("settings", Some(ses), req).await?;
+        Ok(())
+    }
+
+    async fn delete_group(&self, ses: &str, name: &str) -> Result<(), ApiError> {
+        let mut req = Map::new();
+        req.insert("sa".into(), json!("groupremove"));
+        req.insert("name".into(), json!(name));
+        let _: Value = self.rpc_post("settings", Some(ses), req).await?;
+        Ok(())
+    }
+
     async fn add_client(&self, ses: &str, name: &str) -> Result<(), ApiError> {
         let mut req = Map::new();
         req.insert("clientname".into(), json!(name));
@@ -578,6 +626,39 @@ impl UrBackupApi for UrBackupV25Client {
         req.insert("restore_file".into(), json!(!target.is_dir));
         let _: Value = self.rpc_post("start_restore", Some(ses), req).await?;
         Ok(())
+    }
+
+    async fn download_file(
+        &self,
+        ses: &str,
+        target: &RestoreTarget,
+        as_zip: bool,
+    ) -> Result<(String, Vec<u8>), ApiError> {
+        let url = self.build_download_url(ses, target, as_zip);
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(ApiError::SessionExpired);
+        }
+        if !status.is_success() {
+            return Err(ApiError::Http(format!("HTTP {status} from download")));
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(if as_zip { "application/zip" } else { "application/octet-stream" })
+            .to_string();
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Ok((ct, bytes.to_vec()))
     }
 
     fn build_download_url(&self, ses: &str, target: &RestoreTarget, as_zip: bool) -> String {

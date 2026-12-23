@@ -8,8 +8,16 @@
     <h1 class="page-title">Storage</h1>
     <p class="page-subtitle">Global usage trend and per-client allocation at <span class="mono">{{ overview.storage_path }}</span>.</p>
   </div>
-  <button type="button" class="btn" data-toast="Mock: Recalculating storage statistics…">Recalculate Statistics</button>
+  <form method="post" action="/storage/recalculate" style="display:inline">
+    <button type="submit" class="btn">Recalculate Statistics</button>
+  </form>
 </div>
+
+{% if !notice_banner.is_empty() %}
+<div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+  {{ notice_banner }}
+</div>
+{% endif %}
 
 <div class="grid-main-side">
   <div class="card">
@@ -67,8 +75,8 @@
         {% endfor %}
         <tr style="background:var(--bg-subtle);font-weight:650">
           <td colspan="3">Total</td>
-          <td class="mono nowrap" style="text-align:right">0 B</td>
-          <td class="mono nowrap" style="text-align:right">{{ overview.used_human }}</td>
+          <td class="mono nowrap" style="text-align:right">{{ total_image_human }}</td>
+          <td class="mono nowrap" style="text-align:right">{{ total_file_human }}</td>
           <td class="mono nowrap" style="text-align:right">{{ overview.used_human }}</td>
           <td class="mono nowrap" style="text-align:right">100%</td>
         </tr>

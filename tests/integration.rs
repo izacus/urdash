@@ -528,9 +528,10 @@ use urui::web::{build_app, parse_env_bool, AppState};
             )
             .await
             .unwrap();
-        assert_eq!(r_dl.status(), StatusCode::TEMPORARY_REDIRECT);
-        let dl_loc = r_dl.headers().get(header::LOCATION).unwrap().to_str().unwrap();
-        assert!(dl_loc.contains("a=download&clientid=1&backupid=41&path=live_docs&zip=1&ses=live_ses_ok"));
+        assert_eq!(r_dl.status(), StatusCode::OK);
+        assert!(r_dl.headers().get(header::LOCATION).is_none());
+        let dl_bytes = r_dl.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&dl_bytes[..], b"PK\x03\x04LIVE_ZIP_PAYLOAD");
 
         // 7. Upstream SessionExpired evicts local session and redirects to /login
         expire_upstream.store(true, Ordering::SeqCst);
@@ -625,4 +626,343 @@ use urui::web::{build_app, parse_env_bool, AppState};
         assert!(cli_html.contains("data-ts=\""));
         assert!(!cli_html.contains("Activities ("));
         assert!(!cli_html.contains("Logs ("));
+    }
+
+    #[tokio::test]
+    async fn every_button_and_route_works_in_live_mode_with_zero_mock_stubs() {
+        let fake = common::fake_urbackup::FakeUrBackup::spawn("secret").await;
+        let client = urui::api::create_client(&fake.base_url, urui::api::ServerApiVersion::V2_5);
+        let state = Arc::new(AppState::configure(Some(client), 1800, false));
+        let app = build_app(state);
+
+        // Login to obtain session cookie
+        let r_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=secret"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_login.status(), StatusCode::SEE_OTHER);
+        let cookie = r_login
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        // 1. Every rendered page in live mode must contain ZERO "Mock:" stubs
+        let live_pages = [
+            "/",
+            "/clients",
+            "/clients/add",
+            "/clients/99",
+            "/clients/99?tab=backups",
+            "/clients/99?tab=activities",
+            "/clients/99?tab=logs",
+            "/clients/99?tab=storage",
+            "/clients/99?tab=settings",
+            "/activities",
+            "/logs",
+            "/storage",
+            "/settings",
+            "/settings?scope=group",
+            "/settings?scope=client",
+        ];
+        for path in live_pages {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header(header::COOKIE, &cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "GET {path} failed");
+            let html = String::from_utf8_lossy(
+                &resp.into_body().collect().await.unwrap().to_bytes(),
+            )
+            .to_string();
+            assert!(
+                !html.contains("Mock:"),
+                "GET {path} still contains a 'Mock:' stub!"
+            );
+            assert!(
+                !html.contains("data-toast="),
+                "GET {path} still contains a stubbed data-toast button!"
+            );
+        }
+
+        // 2. Live settings hydration shows upstream /live-backups instead of mock /backups
+        let r_set = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let set_html = String::from_utf8_lossy(
+            &r_set.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(set_html.contains("/live-backups"));
+
+        // 3. Single-client backup button (POST /clients/99/backup)
+        let r_one = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/99/backup")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("backup_type=incr_file&return_to=%2Fclients"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_one.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_one.headers().get(header::LOCATION).unwrap(),
+            "/clients?notice=backup_ok"
+        );
+
+        // 4. Bulk backup for live-only client ID 99 (not in state.mock!)
+        let r_bulk = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/bulk-backup")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("client_ids=99&backup_type=full_file"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_bulk.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_bulk.headers().get(header::LOCATION).unwrap(),
+            "/clients?bulk=ok&btype=full_file&count=1&skipped=0"
+        );
+
+        // 5. Stop active job (POST /activities/stop)
+        let r_stop = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/activities/stop")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("client_id=1&job_id=88&return_to=%2Factivities"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_stop.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_stop.headers().get(header::LOCATION).unwrap(),
+            "/activities?notice=stop_ok"
+        );
+
+        // 6. Add client & Add passive discovery target
+        let r_add = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/add")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("name=new-laptop"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r_add.headers().get(header::LOCATION).unwrap(),
+            "/clients/add?notice=add_ok"
+        );
+        let r_extra = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/add-extra")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("hostname=100.64.0.77"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r_extra.headers().get(header::LOCATION).unwrap(),
+            "/clients/add?notice=extra_ok"
+        );
+
+        // 7. Restore & proxied .ZIP download for live-only client 99 + backup 41
+        let r_restore = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/99/restore")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("backup_id=41&path=live_docs&return_path=&is_dir=true&mode=original"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_restore.status(), StatusCode::SEE_OTHER);
+        assert!(r_restore
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("restore=ok"));
+
+        let r_dl = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/clients/99/download?backup=41&path=live_docs&zip=1")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_dl.status(), StatusCode::OK);
+        let dl_bytes = r_dl.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&dl_bytes[..], b"PK\x03\x04LIVE_ZIP_PAYLOAD");
+
+        // 8. Delete backup snapshot (POST /clients/99/backups/41/delete)
+        let r_del = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/99/backups/41/delete")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("is_image=false"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r_del.headers().get(header::LOCATION).unwrap(),
+            "/clients/99?tab=backups&notice=delete_ok"
+        );
+
+        // 9. Recalculate storage stats (POST /storage/recalculate)
+        let r_recalc = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/storage/recalculate")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r_recalc.headers().get(header::LOCATION).unwrap(),
+            "/storage?notice=recalc_ok"
+        );
+
+        // 10. Create & delete group + live search-index
+        let r_gadd = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings/groups")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("name=Servers"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(r_gadd
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("notice=group_ok"));
+
+        let r_gdel = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings/groups/delete")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("name=Servers"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r_gdel.headers().get(header::LOCATION).unwrap(),
+            "/settings?scope=group&notice=group_del_ok"
+        );
+
+        let r_idx = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/search-index")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_idx.status(), StatusCode::OK);
+        let idx_json = String::from_utf8_lossy(
+            &r_idx.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(idx_json.contains("LiveCharon"));
+        assert!(idx_json.contains("LiveNaiad"));
+        assert!(!idx_json.contains("DietPi"));
+
+        // Verify all upstream RPC actions were actually invoked
+        let calls = fake.calls.lock().unwrap();
+        assert!(calls.iter().any(|(a, b)| a == "start_backup" && b.get("start_client").map(|s| s.as_str()) == Some("99")));
+        assert!(calls.iter().any(|(a, b)| a == "progress" && b.get("stop_id").map(|s| s.as_str()) == Some("88")));
+        assert!(calls.iter().any(|(a, b)| a == "add_client" && b.get("clientname").map(|s| s.as_str()) == Some("new-laptop")));
+        assert!(calls.iter().any(|(a, b)| a == "status" && b.get("hostname").map(|s| s.as_str()) == Some("100.64.0.77")));
+        assert!(calls.iter().any(|(a, b)| a == "start_restore" && b.get("clientid").map(|s| s.as_str()) == Some("99")));
+        assert!(calls.iter().any(|(a, b)| a == "backups" && b.get("delete_now").map(|s| s.as_str()) == Some("41")));
+        assert!(calls.iter().any(|(a, b)| a == "usage" && b.get("recalc").map(|s| s.as_str()) == Some("1")));
+        assert!(calls.iter().any(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("groupadd")));
+        assert!(calls.iter().any(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("groupremove")));
     }

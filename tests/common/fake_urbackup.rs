@@ -2,7 +2,13 @@
 //! Speaks real `application/x-www-form-urlencoded` POST bodies and JSON responses.
 #![allow(dead_code)]
 
-use axum::{extract::Query, routing::post, Form, Json, Router};
+use axum::{
+    extract::Query,
+    http::{header, StatusCode},
+    response::IntoResponse,
+    routing::post,
+    Form, Json, Router,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -61,13 +67,22 @@ impl FakeUrBackup {
                     }
                     match q.a.as_str() {
                         "status" => Json(json!({
-                            "status": [{
-                                "id": 1, "name": "LiveCharon", "groupname": "Windows",
-                                "ip": "100.64.0.14", "online": 1, "lastseen": 1766503140,
-                                "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 1,
-                                "os_simple": "Windows", "os_version_string": "Win 11",
-                                "client_version_string": "2.5.32"
-                            }],
+                            "status": [
+                                {
+                                    "id": 1, "name": "LiveCharon", "groupname": "Windows",
+                                    "ip": "100.64.0.14", "online": 1, "lastseen": 1766503140,
+                                    "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 1,
+                                    "os_simple": "Windows", "os_version_string": "Win 11",
+                                    "client_version_string": "2.5.32"
+                                },
+                                {
+                                    "id": 99, "name": "LiveNaiad", "groupname": "Linux",
+                                    "ip": "100.64.0.99", "online": 1, "lastseen": 1766503140,
+                                    "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 0,
+                                    "os_simple": "Linux", "os_version_string": "Debian 12",
+                                    "client_version_string": "2.5.32"
+                                }
+                            ],
                             "admin": 1, "allow_add_client": 1, "remove_client": 1,
                             "server_identity": "#LIVEID", "server_pubkey": "LIVEPUBKEY"
                         })),
@@ -80,7 +95,10 @@ impl FakeUrBackup {
                             "lastacts": []
                         })),
                         "usage" => Json(json!({
-                            "usage": [{"name": "LiveCharon", "files": 8.58134e+10, "images": 0, "used": 8.58134e+10}]
+                            "usage": [
+                                {"name": "LiveCharon", "files": 8.58134e+10, "images": 0, "used": 8.58134e+10},
+                                {"name": "LiveNaiad", "files": 1.2e+10, "images": 0, "used": 1.2e+10}
+                            ]
                         })),
                         "usagegraph" => Json(json!({
                             "data": [{"xlabel": "Dec 22", "data": 78.0}, {"xlabel": "Dec 23", "data": 79.9}]
@@ -103,16 +121,29 @@ impl FakeUrBackup {
                                 }))
                             } else {
                                 Json(json!({
-                                    "backups": [{"id": 41, "backuptime": 1766320200, "incremental": 1, "archived": 0, "disable_delete": 1, "size_bytes": 571020000}],
+                                    "backups": [{"id": 41, "backuptime": 1766320200, "incremental": 1, "archived": 0, "disable_delete": 0, "size_bytes": 571020000}],
                                     "backup_images": []
                                 }))
                             }
                         }
                         "settings" => Json(json!({
-                            "settings": { "backupfolder": "/backups", "max_sim_backups": "2" }
+                            "settings": { "backupfolder": "/live-backups", "max_sim_backups": "4" }
                         })),
                         _ => Json(json!({ "ok": true })),
                     }
+                }
+            })
+            .get(|Query(q): Query<HashMap<String, String>>| async move {
+                if q.get("a").map(|s| s.as_str()) == Some("download")
+                    && q.get("ses").map(|s| s.as_str()) == Some("live_ses_ok")
+                {
+                    (
+                        [(header::CONTENT_TYPE, "application/zip")],
+                        b"PK\x03\x04LIVE_ZIP_PAYLOAD".to_vec(),
+                    )
+                        .into_response()
+                } else {
+                    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
                 }
             }),
         );
