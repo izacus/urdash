@@ -286,12 +286,14 @@ struct ClientDetailQuery {
     backup: Option<u64>,
     path: Option<String>,
     restore: Option<String>,
+    restored_path: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct RestoreForm {
     backup_id: u64,
     path: Option<String>,
+    return_path: Option<String>,
     is_dir: Option<String>,
     mode: Option<String>,
 }
@@ -560,13 +562,18 @@ async fn client_detail(
 
     let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
     let current_encoded_path = encode_uri_component(&clean_path);
+    let restored_display = sanitize_path(
+        q.restored_path
+            .as_deref()
+            .unwrap_or(&clean_path),
+    );
     let restore_banner = match q.restore.as_deref() {
         Some("ok") => format!(
-            "Restore to original destination queued on {} for snapshot #{selected_backup_id} (/{clean_path}).",
+            "Restore to original destination queued on {} for snapshot #{selected_backup_id} (/{restored_display}).",
             client.name
         ),
         Some("mock") => format!(
-            "Mock mode: Restore to original destination simulated on {} for snapshot #{selected_backup_id} (/{clean_path}). Set URBACKUP_URL to push real restores.",
+            "Mock mode: Restore to original destination simulated on {} for snapshot #{selected_backup_id} (/{restored_display}). Set URBACKUP_URL to push real restores.",
             client.name
         ),
         Some("auth") => "Sign in at /login first to start a restore on the live UrBackup server.".into(),
@@ -645,6 +652,8 @@ async fn client_restore_post(
 
     let clean_path = sanitize_path(form.path.as_deref().unwrap_or(""));
     let enc_path = encode_uri_component(&clean_path);
+    let clean_return = sanitize_path(form.return_path.as_deref().unwrap_or(""));
+    let enc_return = encode_uri_component(&clean_return);
     let mode = form.mode.as_deref().unwrap_or("original");
 
     if mode == "zip" {
@@ -671,8 +680,13 @@ async fn client_restore_post(
         is_dir,
     };
 
+    let return_param = if enc_return.is_empty() {
+        String::new()
+    } else {
+        format!("&path={enc_return}")
+    };
     let redirect_base = format!(
-        "/clients/{id}?tab=backups&backup={}&path={enc_path}&restore=",
+        "/clients/{id}?tab=backups&backup={}{return_param}&restored_path={enc_path}&restore=",
         form.backup_id
     );
 
@@ -1501,11 +1515,15 @@ mod tests {
             }
         };
 
-        // 2. Restore whole top-level folder (original destination + .ZIP)
-        let (s_top, loc_top) =
-            post_restore("/clients/3/restore", "backup_id=50&path=dietpi_boot&is_dir=true&mode=original").await;
+        // 2. Restore whole top-level folder from root stays at root (does not navigate deeper)
+        let (s_top, loc_top) = post_restore(
+            "/clients/3/restore",
+            "backup_id=50&path=dietpi_boot&return_path=&is_dir=true&mode=original",
+        )
+        .await;
         assert_eq!(s_top, StatusCode::SEE_OTHER);
-        assert!(loc_top.contains("backup=50&path=dietpi_boot&restore=mock"));
+        assert!(!loc_top.contains("&path=dietpi_boot"));
+        assert!(loc_top.contains("restored_path=dietpi_boot&restore=mock"));
 
         let (s_top_zip, hdrs_top_zip, _) =
             get_page("/clients/3/download?backup=50&path=dietpi_boot&zip=1").await;
@@ -1518,11 +1536,14 @@ mod tests {
             .unwrap()
             .contains("dietpi_boot_backup_50.zip"));
 
-        // 3. Restore sub-level folder (original destination + .ZIP)
-        let (s_sub, loc_sub) =
-            post_restore("/clients/3/restore", "backup_id=43&path=dietpi_boot/func&is_dir=true&mode=original").await;
+        // 3. Restore sub-level folder from parent stays in parent folder
+        let (s_sub, loc_sub) = post_restore(
+            "/clients/3/restore",
+            "backup_id=43&path=dietpi_boot/func&return_path=dietpi_boot&is_dir=true&mode=original",
+        )
+        .await;
         assert_eq!(s_sub, StatusCode::SEE_OTHER);
-        assert!(loc_sub.contains("backup=43&path=dietpi_boot/func&restore=mock"));
+        assert!(loc_sub.contains("&path=dietpi_boot&restored_path=dietpi_boot/func&restore=mock"));
 
         let (s_sub_zip, hdrs_sub_zip, _) =
             get_page("/clients/3/download?backup=43&path=dietpi_boot/func&zip=1").await;
@@ -1534,14 +1555,14 @@ mod tests {
             .unwrap()
             .contains("func_backup_43.zip"));
 
-        // 4. Restore individual file (original destination + direct file download + .ZIP)
+        // 4. Restore individual file stays in parent folder (does not navigate into file)
         let (s_file, loc_file) = post_restore(
             "/clients/3/restore",
-            "backup_id=50&path=dietpi_boot/dietpi-config&is_dir=false&mode=original",
+            "backup_id=50&path=dietpi_boot/dietpi-config&return_path=dietpi_boot&is_dir=false&mode=original",
         )
         .await;
         assert_eq!(s_file, StatusCode::SEE_OTHER);
-        assert!(loc_file.contains("path=dietpi_boot/dietpi-config&restore=mock"));
+        assert!(loc_file.contains("&path=dietpi_boot&restored_path=dietpi_boot/dietpi-config&restore=mock"));
 
         let (s_raw, hdrs_raw, _) =
             get_page("/clients/3/download?backup=50&path=dietpi_boot/dietpi-config&zip=0").await;

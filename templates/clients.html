@@ -35,7 +35,6 @@
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" aria-hidden="true"></span>
               <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
-              {% if c.has_overrides %}<span class="badge badge-neutral" title="Client has custom settings overrides">* override</span>{% endif %}
             </div>
             <div class="faint" style="font-size:11.5px;margin-left:16px">
               <span class="mono">{{ c.ip }}</span> · {{ c.os_version }} · <span class="mono">v{{ c.client_version }}</span>
