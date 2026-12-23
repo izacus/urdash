@@ -6,11 +6,14 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Fleet Overview</h1>
-    <p class="page-subtitle">UrBackup {{ overview.server_version }} · Storage at <span class="mono">{{ overview.storage_path }}</span> · Image backups disabled</p>
+    <p class="page-subtitle">
+      UrBackup {{ overview.server_version }} · Storage at <span class="mono">{{ overview.storage_path }}</span> ·
+      {% if overview.image_backups_disabled %}Image backups disabled by policy{% else %}File &amp; image backups enabled{% endif %}
+    </p>
   </div>
-  <div style="display:flex;gap:8px">
-    <a href="/clients" class="btn">View all clients</a>
-    <button class="btn btn-primary" onclick="showToast('Mock: Triggered incremental backup for online clients')">Run fleet incremental</button>
+  <div class="page-actions">
+    <a href="/clients/add" class="btn">+ Add Client</a>
+    <button type="button" class="btn btn-primary" data-toast="Mock: Queued incremental file backup for {{ online_count }} online clients">Run fleet incremental</button>
   </div>
 </div>
 
@@ -19,19 +22,19 @@
   <div class="card kpi-card">
     <div class="kpi-label">
       <span>Online Clients</span>
-      <span class="dot dot-ok"></span>
+      <span class="dot dot-ok" aria-hidden="true"></span>
     </div>
     <div class="kpi-value">{{ online_count }} <span class="muted" style="font-size:15px">/ {{ clients_count }}</span></div>
-    <div class="kpi-meta">Tartarus offline since 14:14</div>
+    <div class="kpi-meta">{{ offline_summary }}</div>
   </div>
 
   <div class="card kpi-card">
     <div class="kpi-label">
       <span>Active Jobs</span>
-      <span class="dot dot-accent"></span>
+      <span class="dot dot-accent" aria-hidden="true"></span>
     </div>
     <div class="kpi-value">{{ active_jobs_count }} <span class="muted" style="font-size:15px">/ {{ overview.max_concurrent }} max</span></div>
-    <div class="kpi-meta">Charon · Incremental 11% (1.8 Mbit/s)</div>
+    <div class="kpi-meta">{{ active_summary }}</div>
   </div>
 
   <div class="card kpi-card">
@@ -40,27 +43,27 @@
       <span class="mono" style="font-size:11.5px">{{ overview.used_pct }}%</span>
     </div>
     <div class="kpi-value">{{ overview.used_human }}</div>
-    <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:{{ overview.used_pct }}%"></div></div>
+    <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:{{ clamped_used_pct }}%"></div></div>
     <div class="kpi-meta">Soft quota {{ overview.quota_human }}</div>
   </div>
 
   <div class="card kpi-card">
     <div class="kpi-label">
       <span>Log Alerts (7d)</span>
-      <span class="dot dot-warn"></span>
+      <span class="dot dot-warn" aria-hidden="true"></span>
     </div>
-    <div class="kpi-value">{{ recent_errors_count }} <span class="muted" style="font-size:15px">errors</span></div>
-    <div class="kpi-meta"><a href="/logs" style="color:var(--accent)">Inspect Charon &amp; Tartarus logs →</a></div>
+    <div class="kpi-value">{{ recent_errors_7d }} <span class="muted" style="font-size:15px">errors</span></div>
+    <div class="kpi-meta"><a href="/logs" style="color:var(--accent)">Inspect recent logs →</a></div>
   </div>
 </div>
 
 <div class="grid-main-side">
   <!-- Left Column -->
-  <div style="display:flex;flex-direction:column;gap:14px">
+  <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
     {% if !active_jobs.is_empty() %}
     <div class="card">
       <div class="card-header">
-        <h2 class="card-title"><span class="dot dot-accent"></span> Live Activity</h2>
+        <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Live Activity</h2>
         <a href="/activities" class="muted" style="font-size:12px">All activities →</a>
       </div>
       {% for job in active_jobs %}
@@ -72,15 +75,15 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center">
             <span class="badge badge-accent mono">{{ job.percent }}%</span>
-            <button class="btn btn-sm btn-danger" onclick="showToast('Mock: Stop requested for {{ job.client_name }}')">Stop</button>
+            <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Stop requested for {{ job.client_name }}">Stop</button>
           </div>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
-        <div class="mono muted" style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px">
-          <span>{{ job.done_human }} / {{ job.total_human }}</span>
-          <span>Speed: {{ job.speed }}</span>
-          <span>ETA: {{ job.eta }}</span>
-          <span>Queue: {{ job.queue_files }} file</span>
+        <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
+          <span class="nowrap">{{ job.done_human }} / {{ job.total_human }}</span>
+          <span class="nowrap">Speed: {{ job.speed }}</span>
+          <span class="nowrap">ETA: {{ job.eta }}</span>
+          <span class="nowrap">Queue: {{ job.queue_files }} {% if job.queue_files == 1 %}file{% else %}files{% endif %}</span>
         </div>
       </div>
       {% endfor %}
@@ -108,9 +111,8 @@
             <tr>
               <td>
                 <div style="display:flex;align-items:center;gap:8px">
-                  <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}"></span>
+                  <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" aria-hidden="true"></span>
                   <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
-                  {% if c.has_overrides %}<span class="badge badge-neutral" title="Has client-level settings overrides">override</span>{% endif %}
                 </div>
                 <div class="faint" style="font-size:11.5px;margin-left:16px">{{ c.os_simple }} · v{{ c.client_version }}</div>
               </td>
@@ -118,14 +120,16 @@
               <td>
                 {% if let Some(lbl) = c.active_label %}
                   <span class="badge badge-accent">{{ lbl }}</span>
-                {% else if c.online %}
-                  <span class="badge badge-ok">Healthy</span>
-                {% else %}
+                {% else if !c.online %}
                   <span class="badge badge-neutral">Offline</span>
+                {% else if c.recent_errors > 0 %}
+                  <span class="badge badge-warn">{{ c.recent_errors }} err (7d)</span>
+                {% else %}
+                  <span class="badge badge-ok">Healthy</span>
                 {% endif %}
               </td>
-              <td class="mono muted" style="font-size:12.5px">{{ c.last_file_backup }}</td>
-              <td class="mono" style="text-align:right">{{ c.storage_human }}</td>
+              <td class="mono muted nowrap" style="font-size:12.5px">{{ c.last_file_backup }}</td>
+              <td class="mono nowrap" style="text-align:right">{{ c.storage_human }}</td>
             </tr>
             {% endfor %}
           </tbody>
@@ -135,7 +139,7 @@
   </div>
 
   <!-- Right Column -->
-  <div style="display:flex;flex-direction:column;gap:14px">
+  <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
     <div class="card">
       <div class="card-header">
         <h2 class="card-title">Storage Trend (14d)</h2>
@@ -143,9 +147,9 @@
       </div>
       <div class="card-pad">
         {{ storage_svg|safe }}
-        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:11.5px;margin-top:6px">
-          <span>Dec 10 · 129.0 GB</span>
-          <span>Dec 23 · 149.3 GB</span>
+        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:11.5px;margin-top:6px;gap:8px">
+          <span class="nowrap">{{ trend_start_label }}</span>
+          <span class="nowrap">{{ trend_end_label }}</span>
         </div>
       </div>
     </div>
@@ -164,8 +168,14 @@
                 <a href="/clients/{{ a.client_id }}" class="cell-link">{{ a.client_name }}</a>
                 <div class="muted" style="font-size:12px">{{ a.action }}</div>
               </td>
-              <td class="mono" style="text-align:right;font-size:12px">
-                <div class="{% if a.is_deletion %}badge badge-ok{% else if a.is_restore %}badge badge-info{% else %}muted{% endif %}">{{ a.storage_delta }}</div>
+              <td class="mono nowrap" style="text-align:right;font-size:12px">
+                {% if a.is_deletion %}
+                  <span class="badge badge-ok">{{ a.storage_delta }}</span>
+                {% else if a.is_restore %}
+                  <span class="badge badge-info">Restore</span>
+                {% else %}
+                  <span class="muted">{{ a.storage_delta }}</span>
+                {% endif %}
                 <div class="faint" style="font-size:11px;margin-top:2px">{{ a.started_at }}</div>
               </td>
             </tr>

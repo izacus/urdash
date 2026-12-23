@@ -3,13 +3,14 @@ mod models;
 
 use askama::Template;
 use axum::{
-    extract::{Path, Query, State},
-    http::{header, StatusCode},
+    extract::{Path, Query, Request, State},
+    http::{header, HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::get,
     Router,
 };
-use mock::MockStore;
+use mock::{encode_uri_component, sanitize_path, MockStore};
 use models::*;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
@@ -25,13 +26,27 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
     fn into_response(self) -> Response {
         match self.0.render() {
             Ok(html) => Html(html).into_response(),
-            Err(err) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Template render error: {err}"),
-            )
-                .into_response(),
+            Err(err) => {
+                eprintln!("Template render error: {err}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response()
+            }
         }
     }
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    res
 }
 
 #[derive(Template)]
@@ -42,11 +57,16 @@ struct DashboardTemplate<'a> {
     clients_count: usize,
     online_count: usize,
     active_jobs_count: usize,
-    recent_errors_count: u32,
+    recent_errors_7d: u32,
+    offline_summary: String,
+    active_summary: String,
+    clamped_used_pct: f64,
     active_jobs: &'a [ActiveJob],
     clients: &'a [Client],
     recent_activities: &'a [ActivityItem],
     storage_svg: String,
+    trend_start_label: String,
+    trend_end_label: String,
 }
 
 #[derive(Template)]
@@ -60,6 +80,16 @@ struct ClientsTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "add_client.html")]
+struct AddClientTemplate<'a> {
+    active_nav: &'static str,
+    overview: &'a ServerOverview,
+    clients_count: usize,
+    active_jobs_count: usize,
+    groups: &'a [GroupInfo],
+}
+
+#[derive(Template)]
 #[template(path = "client_detail.html")]
 struct ClientDetailTemplate<'a> {
     active_nav: &'static str,
@@ -67,14 +97,16 @@ struct ClientDetailTemplate<'a> {
     clients_count: usize,
     active_jobs_count: usize,
     client: &'a Client,
+    client_active_job: Option<ActiveJob>,
     active_tab: String,
     client_snapshots: Vec<BackupSnapshot>,
     client_activities: Vec<ActivityItem>,
     client_logs: Vec<LogSummary>,
     selected_backup_id: u64,
-    current_path: String,
+    breadcrumbs: Vec<Breadcrumb>,
     files: Vec<FileEntry>,
-    settings: &'a [SettingField],
+    client_storage_svg: String,
+    settings: Vec<SettingField>,
 }
 
 #[derive(Template)]
@@ -96,7 +128,9 @@ struct LogsTemplate<'a> {
     clients_count: usize,
     active_jobs_count: usize,
     logs: &'a [LogSummary],
-    log_lines: &'a [LogLine],
+    selected_log: LogSummary,
+    active_level: String,
+    log_lines: Vec<LogLine>,
 }
 
 #[derive(Template)]
@@ -108,6 +142,9 @@ struct StorageTemplate<'a> {
     active_jobs_count: usize,
     clients: &'a [Client],
     storage_svg: String,
+    trend_start_label: String,
+    trend_min_label: String,
+    trend_end_label: String,
 }
 
 #[derive(Template)]
@@ -121,6 +158,18 @@ struct SettingsTemplate<'a> {
     groups: &'a [GroupInfo],
 }
 
+#[derive(Template)]
+#[template(path = "error.html")]
+struct ErrorTemplate<'a> {
+    active_nav: &'static str,
+    overview: &'a ServerOverview,
+    clients_count: usize,
+    active_jobs_count: usize,
+    status_code: u16,
+    heading: &'static str,
+    message: String,
+}
+
 #[derive(Deserialize)]
 struct ClientDetailQuery {
     tab: Option<String>,
@@ -128,22 +177,32 @@ struct ClientDetailQuery {
     path: Option<String>,
 }
 
-fn render_storage_svg(points: &[StoragePoint], height: f64) -> String {
-    if points.len() < 2 {
+#[derive(Deserialize)]
+struct LogsQuery {
+    log: Option<u64>,
+    level: Option<String>,
+}
+
+fn render_storage_svg(points: &[StoragePoint], height: f64, grad_id: &str) -> String {
+    let valid: Vec<&StoragePoint> = points.iter().filter(|p| p.gb.is_finite()).collect();
+    if valid.len() < 2 {
         return String::new();
     }
     let width = 520.0_f64;
-    let pad_x = 12.0;
+    let pad_left = 44.0;
+    let pad_right = 12.0;
     let pad_y = 14.0;
-    let min_v = points.iter().map(|p| p.gb).fold(f64::INFINITY, f64::min) - 2.0;
-    let max_v = points.iter().map(|p| p.gb).fold(f64::NEG_INFINITY, f64::max) + 2.0;
+    let min_raw = valid.iter().map(|p| p.gb).fold(f64::INFINITY, f64::min);
+    let max_raw = valid.iter().map(|p| p.gb).fold(f64::NEG_INFINITY, f64::max);
+    let min_v = (min_raw - 2.0).max(0.0);
+    let max_v = max_raw + 2.0;
     let span_v = (max_v - min_v).max(1.0);
-    let inner_w = width - pad_x * 2.0;
+    let inner_w = width - pad_left - pad_right;
     let inner_h = height - pad_y * 2.0;
 
-    let mut coords = Vec::with_capacity(points.len());
-    for (i, p) in points.iter().enumerate() {
-        let x = pad_x + (i as f64 / (points.len() - 1) as f64) * inner_w;
+    let mut coords = Vec::with_capacity(valid.len());
+    for (i, p) in valid.iter().enumerate() {
+        let x = pad_left + (i as f64 / (valid.len() - 1) as f64) * inner_w;
         let y = pad_y + (1.0 - (p.gb - min_v) / span_v) * inner_h;
         coords.push((x, y));
     }
@@ -156,51 +215,118 @@ fn render_storage_svg(points: &[StoragePoint], height: f64) -> String {
 
     let area_pts = format!(
         "{:.1},{:.1} {} {:.1},{:.1}",
-        pad_x,
+        pad_left,
         height - pad_y,
         line_pts,
-        width - pad_x,
+        width - pad_right,
         height - pad_y
     );
 
     let (last_x, last_y) = coords[coords.len() - 1];
+    let x2 = width - pad_right;
+    let mid_y = pad_y + inner_h / 2.0;
+    let bot_y = height - pad_y;
 
     format!(
-        r#"<svg viewBox="0 0 {width} {height}" style="width:100%;height:auto;display:block">
+        r#"<svg viewBox="0 0 {width} {height}" role="img" aria-label="Storage usage trend chart" style="width:100%;height:auto;display:block">
   <defs>
-    <linearGradient id="uruiAreaGrad" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="{grad_id}" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
       <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01"/>
     </linearGradient>
   </defs>
-  <line x1="{pad_x}" y1="{pad_y}" x2="{x2}" y2="{pad_y}" stroke="var(--border)" stroke-dasharray="3 3"/>
-  <line x1="{pad_x}" y1="{mid_y:.1}" x2="{x2}" y2="{mid_y:.1}" stroke="var(--border)" stroke-dasharray="3 3"/>
-  <line x1="{pad_x}" y1="{bot_y:.1}" x2="{x2}" y2="{bot_y:.1}" stroke="var(--border)"/>
-  <polygon points="{area_pts}" fill="url(#uruiAreaGrad)"/>
+  <text x="2" y="{top_txt:.1}" fill="var(--text-faint)" font-size="10" font-family="var(--font-mono)">{max_v:.0}G</text>
+  <text x="2" y="{bot_txt:.1}" fill="var(--text-faint)" font-size="10" font-family="var(--font-mono)">{min_v:.0}G</text>
+  <line x1="{pad_left}" y1="{pad_y}" x2="{x2}" y2="{pad_y}" stroke="var(--border)" stroke-dasharray="3 3"/>
+  <line x1="{pad_left}" y1="{mid_y:.1}" x2="{x2}" y2="{mid_y:.1}" stroke="var(--border)" stroke-dasharray="3 3"/>
+  <line x1="{pad_left}" y1="{bot_y:.1}" x2="{x2}" y2="{bot_y:.1}" stroke="var(--border)"/>
+  <polygon points="{area_pts}" fill="url(#{grad_id})"/>
   <polyline points="{line_pts}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="{last_x:.1}" cy="{last_y:.1}" r="4" fill="var(--accent)"/>
 </svg>"#,
-        x2 = width - pad_x,
-        mid_y = pad_y + inner_h / 2.0,
-        bot_y = height - pad_y,
+        top_txt = pad_y + 4.0,
+        bot_txt = bot_y + 3.0,
     )
+}
+
+fn trend_labels(points: &[StoragePoint]) -> (String, String, String) {
+    let first = points
+        .first()
+        .map(|p| format!("{} · {:.1} GiB", p.label, p.gb))
+        .unwrap_or_default();
+    let last = points
+        .last()
+        .map(|p| format!("{} · {:.1} GiB", p.label, p.gb))
+        .unwrap_or_default();
+    let min = points
+        .iter()
+        .min_by(|a, b| a.gb.total_cmp(&b.gb))
+        .map(|p| format!("Min {} · {:.1} GiB", p.label, p.gb))
+        .unwrap_or_default();
+    (first, min, last)
+}
+
+fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
+    let mut crumbs = Vec::new();
+    let mut acc = String::new();
+    for seg in clean_path.split('/').filter(|s| !s.is_empty()) {
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        crumbs.push(Breadcrumb {
+            name: seg.to_string(),
+            encoded_path: encode_uri_component(&acc),
+        });
+    }
+    crumbs
 }
 
 async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
     let online_count = store.clients.iter().filter(|c| c.online).count();
-    let recent_errors_count: u32 = store.logs.iter().map(|l| l.errors).sum();
+    let offline_names: Vec<&str> = store
+        .clients
+        .iter()
+        .filter(|c| !c.online)
+        .map(|c| c.name.as_str())
+        .collect();
+    let offline_summary = if offline_names.is_empty() {
+        "All clients online".into()
+    } else {
+        format!("Offline: {}", offline_names.join(", "))
+    };
+
+    let active_summary = store
+        .active_jobs
+        .first()
+        .map(|j| format!("{} · {}% ({})", j.client_name, j.percent, j.speed))
+        .unwrap_or_else(|| "No active jobs".into());
+
+    let recent_errors_7d: u32 = store
+        .logs
+        .iter()
+        .filter(|l| l.within_7d)
+        .map(|l| l.errors)
+        .sum();
     let recent_end = store.activities.len().min(6);
+    let (trend_start_label, _, trend_end_label) = trend_labels(&store.storage_series_day);
+
     HtmlTemplate(DashboardTemplate {
         active_nav: "dashboard",
         overview: &store.overview,
         clients_count: store.clients.len(),
         online_count,
         active_jobs_count: store.active_jobs.len(),
-        recent_errors_count,
+        recent_errors_7d,
+        offline_summary,
+        active_summary,
+        clamped_used_pct: store.overview.used_pct.clamp(0.0, 100.0),
         active_jobs: &store.active_jobs,
         clients: &store.clients,
         recent_activities: &store.activities[..recent_end],
-        storage_svg: render_storage_svg(&store.storage_series_day, 130.0),
+        storage_svg: render_storage_svg(&store.storage_series_day, 130.0, "dashAreaGrad"),
+        trend_start_label,
+        trend_end_label,
     })
     .into_response()
 }
@@ -216,16 +342,48 @@ async fn clients(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
+async fn add_client(State(store): State<Arc<MockStore>>) -> Response {
+    HtmlTemplate(AddClientTemplate {
+        active_nav: "clients",
+        overview: &store.overview,
+        clients_count: store.clients.len(),
+        active_jobs_count: store.active_jobs.len(),
+        groups: &store.groups,
+    })
+    .into_response()
+}
+
 async fn client_detail(
     State(store): State<Arc<MockStore>>,
     Path(id): Path<u64>,
     Query(q): Query<ClientDetailQuery>,
 ) -> Response {
     let Some(client) = store.client_by_id(id) else {
-        return (StatusCode::NOT_FOUND, "Client not found").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            HtmlTemplate(ErrorTemplate {
+                active_nav: "clients",
+                overview: &store.overview,
+                clients_count: store.clients.len(),
+                active_jobs_count: store.active_jobs.len(),
+                status_code: 404,
+                heading: "Client Not Found",
+                message: format!("No UrBackup client with ID #{id} exists in this fleet."),
+            }),
+        )
+            .into_response();
     };
 
-    let active_tab = q.tab.unwrap_or_else(|| "overview".into());
+    let active_tab = match q.tab.as_deref() {
+        Some("backups") => "backups",
+        Some("activities") => "activities",
+        Some("logs") => "logs",
+        Some("storage") => "storage",
+        Some("settings") => "settings",
+        _ => "overview",
+    }
+    .to_string();
+
     let client_snapshots: Vec<BackupSnapshot> = store
         .snapshots
         .iter()
@@ -244,13 +402,25 @@ async fn client_detail(
         .filter(|l| l.client_id == id)
         .cloned()
         .collect();
+    let client_active_job = store
+        .active_jobs
+        .iter()
+        .find(|j| j.client_id == id)
+        .cloned();
 
+    // Validate requested backup ID belongs to this client (prevents cross-client IDOR)
     let selected_backup_id = q
         .backup
+        .filter(|bid| client_snapshots.iter().any(|s| s.id == *bid))
         .or_else(|| client_snapshots.first().map(|s| s.id))
         .unwrap_or(0);
-    let current_path = q.path.unwrap_or_default();
-    let files = store.files_for_path(selected_backup_id, &current_path);
+
+    let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
+    let breadcrumbs = build_breadcrumbs(&clean_path);
+    let files = store.files_for_client_path(client, &clean_path);
+    let client_series = store.client_storage_series(client);
+    let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
+    let settings = store.effective_settings_for(client);
 
     HtmlTemplate(ClientDetailTemplate {
         active_nav: "clients",
@@ -258,14 +428,16 @@ async fn client_detail(
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
         client,
+        client_active_job,
         active_tab,
         client_snapshots,
         client_activities,
         client_logs,
         selected_backup_id,
-        current_path,
+        breadcrumbs,
         files,
-        settings: &store.server_settings,
+        client_storage_svg,
+        settings,
     })
     .into_response()
 }
@@ -282,26 +454,66 @@ async fn activities(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
-async fn logs(State(store): State<Arc<MockStore>>) -> Response {
+async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -> Response {
+    let selected_log = q
+        .log
+        .and_then(|lid| store.logs.iter().find(|l| l.id == lid))
+        .or_else(|| store.logs.first())
+        .cloned()
+        .unwrap_or_else(|| LogSummary {
+            id: 0,
+            client_id: 0,
+            client_name: "—".into(),
+            backup_time: "—".into(),
+            errors: 0,
+            warnings: 0,
+            action: "—".into(),
+            within_7d: false,
+        });
+
+    let active_level = match q.level.as_deref() {
+        Some("warn") => "warn",
+        Some("error") => "error",
+        _ => "all",
+    }
+    .to_string();
+
+    let all_lines = store.log_lines_for(selected_log.id);
+    let log_lines: Vec<LogLine> = all_lines
+        .into_iter()
+        .filter(|line| match active_level.as_str() {
+            "error" => line.level == "Error",
+            "warn" => line.level == "Error" || line.level == "Warning",
+            _ => true,
+        })
+        .collect();
+
     HtmlTemplate(LogsTemplate {
         active_nav: "logs",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
         logs: &store.logs,
-        log_lines: &store.log_lines,
+        selected_log,
+        active_level,
+        log_lines,
     })
     .into_response()
 }
 
 async fn storage(State(store): State<Arc<MockStore>>) -> Response {
+    let (trend_start_label, trend_min_label, trend_end_label) =
+        trend_labels(&store.storage_series_day);
     HtmlTemplate(StorageTemplate {
         active_nav: "storage",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
         clients: &store.clients,
-        storage_svg: render_storage_svg(&store.storage_series_day, 180.0),
+        storage_svg: render_storage_svg(&store.storage_series_day, 180.0, "storageAreaGrad"),
+        trend_start_label,
+        trend_min_label,
+        trend_end_label,
     })
     .into_response()
 }
@@ -318,11 +530,37 @@ async fn settings(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
+async fn not_found(State(store): State<Arc<MockStore>>) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        HtmlTemplate(ErrorTemplate {
+            active_nav: "",
+            overview: &store.overview,
+            clients_count: store.clients.len(),
+            active_jobs_count: store.active_jobs.len(),
+            status_code: 404,
+            heading: "Page Not Found",
+            message: "The requested route does not exist.".into(),
+        }),
+    )
+        .into_response()
+}
+
 async fn static_handler(Path(path): Path<String>) -> Response {
     match StaticAssets::get(&path) {
         Some(content) => {
             let mime = mime_guess::from_path(&path).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.as_ref())], content.data).into_response()
+            let hash = content.metadata.sha256_hash();
+            let etag = format!("\"{:02x}{:02x}{:02x}{:02x}\"", hash[0], hash[1], hash[2], hash[3]);
+            (
+                [
+                    (header::CONTENT_TYPE, mime.as_ref().to_string()),
+                    (header::CACHE_CONTROL, "public, max-age=3600".to_string()),
+                    (header::ETAG, etag),
+                ],
+                content.data,
+            )
+                .into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -335,18 +573,28 @@ async fn main() {
     let app = Router::new()
         .route("/", get(dashboard))
         .route("/clients", get(clients))
+        .route("/clients/add", get(add_client))
         .route("/clients/{id}", get(client_detail))
         .route("/activities", get(activities))
         .route("/logs", get(logs))
         .route("/storage", get(storage))
         .route("/settings", get(settings))
         .route("/static/{*path}", get(static_handler))
+        .fallback(not_found)
+        .layer(middleware::from_fn(security_headers))
         .with_state(store);
 
     let bind_addr = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
-    let listener = tokio::net::TcpListener::bind(&bind_addr)
-        .await
-        .expect("Failed to bind address");
+    let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("Failed to bind {bind_addr}: {err}");
+            std::process::exit(1);
+        }
+    };
     println!("UrUI (mock mode) listening on http://{bind_addr}");
-    axum::serve(listener, app).await.expect("Server error");
+    if let Err(err) = axum::serve(listener, app).await {
+        eprintln!("Server error: {err}");
+        std::process::exit(1);
+    }
 }

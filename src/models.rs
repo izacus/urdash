@@ -9,18 +9,25 @@ pub struct Client {
     pub status_code: String, // "ok", "incr_file", "offline", "warn"
     pub last_seen: String,
     pub last_file_backup: String,
+    pub last_image_backup: String,
     pub file_ok: bool,
+    pub image_ok: bool,
     pub image_disabled: bool,
     pub ip: String,
     pub client_version: String,
     pub os_simple: String,
     pub os_version: String,
     pub has_overrides: bool,
+    pub file_storage_bytes: u64,
+    pub file_storage_human: String,
+    pub image_storage_bytes: u64,
+    pub image_storage_human: String,
     pub storage_bytes: u64,
     pub storage_human: String,
     pub storage_pct: f64,
     pub active_progress: Option<u8>,
     pub active_label: Option<String>,
+    pub recent_errors: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +64,8 @@ pub struct BackupSnapshot {
     pub id: u64,
     pub client_id: u64,
     pub backup_time: String,
+    pub kind: String, // "file" or "image"
+    pub volume: String, // e.g. "" for file, "C:" for image
     pub incremental: bool,
     pub size_human: String,
     pub archived: bool,
@@ -67,11 +76,18 @@ pub struct BackupSnapshot {
 pub struct FileEntry {
     pub name: String,
     pub path: String,
+    pub encoded_path: String,
     pub is_dir: bool,
     pub size_human: String,
     pub created: String,
     pub modified: String,
     pub accessed: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Breadcrumb {
+    pub name: String,
+    pub encoded_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +99,7 @@ pub struct LogSummary {
     pub errors: u32,
     pub warnings: u32,
     pub action: String,
+    pub within_7d: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,7 +129,7 @@ pub struct SettingField {
     pub label: String,
     pub category: String,
     pub value: String,
-    pub source: String, // "server", "group", "client", "client_local"
+    pub source: String, // "server", "group", "client"
     pub source_label: String,
     pub help: String,
     pub kind: String, // "text", "bool", "list", "schedule"
@@ -122,6 +139,8 @@ pub struct SettingField {
 pub struct ServerOverview {
     pub server_version: String,
     pub server_host: String,
+    pub server_identity: String,
+    pub server_pubkey_short: String,
     pub storage_path: String,
     pub quota_human: String,
     pub used_human: String,

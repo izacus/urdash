@@ -8,7 +8,7 @@
     <h1 class="page-title">Storage</h1>
     <p class="page-subtitle">Global usage trend and per-client allocation at <span class="mono">{{ overview.storage_path }}</span>.</p>
   </div>
-  <button class="btn" onclick="showToast('Mock: Recalculating storage statistics…')">Recalculate Statistics</button>
+  <button type="button" class="btn" data-toast="Mock: Recalculating storage statistics…">Recalculate Statistics</button>
 </div>
 
 <div class="grid-main-side">
@@ -19,10 +19,10 @@
     </div>
     <div class="card-pad">
       {{ storage_svg|safe }}
-      <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px">
-        <span>Dec 10 · 129.0 GB</span>
-        <span>Min Dec 12 · 126.7 GB</span>
-        <span>Dec 23 · 149.3 GB</span>
+      <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px;flex-wrap:wrap;gap:8px">
+        <span class="nowrap">{{ trend_start_label }}</span>
+        <span class="nowrap">{{ trend_min_label }}</span>
+        <span class="nowrap">{{ trend_end_label }}</span>
       </div>
     </div>
   </div>
@@ -32,9 +32,9 @@
     <div class="card-pad" style="display:flex;flex-direction:column;gap:14px">
       {% for c in clients %}
       <div>
-        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:5px">
-          <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
-          <span class="mono">{{ c.storage_human }} <span class="muted">({{ c.storage_pct }}%)</span></span>
+        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:5px;gap:8px">
+          <a href="/clients/{{ c.id }}?tab=storage" class="cell-link">{{ c.name }}</a>
+          <span class="mono nowrap">{{ c.storage_human }} <span class="muted">({{ c.storage_pct }}%)</span></span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:{{ c.storage_pct }}%"></div></div>
       </div>
@@ -51,14 +51,21 @@
       <tbody>
         {% for c in clients %}
         <tr>
-          <td><a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a></td>
+          <td class="nowrap"><a href="/clients/{{ c.id }}?tab=storage" class="cell-link">{{ c.name }}</a></td>
           <td><span class="badge badge-neutral">{{ c.group }}</span></td>
-          <td class="mono faint" style="text-align:right">0 B</td>
-          <td class="mono" style="text-align:right">{{ c.storage_human }}</td>
-          <td class="mono" style="text-align:right;font-weight:600">{{ c.storage_human }}</td>
-          <td class="mono muted" style="text-align:right">{{ c.storage_pct }}%</td>
+          <td class="mono faint nowrap" style="text-align:right">{{ c.image_storage_human }}</td>
+          <td class="mono nowrap" style="text-align:right">{{ c.file_storage_human }}</td>
+          <td class="mono nowrap" style="text-align:right;font-weight:600">{{ c.storage_human }}</td>
+          <td class="mono muted nowrap" style="text-align:right">{{ c.storage_pct }}%</td>
         </tr>
         {% endfor %}
+        <tr style="background:var(--bg-subtle);font-weight:650">
+          <td colspan="2">Total</td>
+          <td class="mono nowrap" style="text-align:right">0 B</td>
+          <td class="mono nowrap" style="text-align:right">{{ overview.used_human }}</td>
+          <td class="mono nowrap" style="text-align:right">{{ overview.used_human }}</td>
+          <td class="mono nowrap" style="text-align:right">100%</td>
+        </tr>
       </tbody>
     </table>
   </div>

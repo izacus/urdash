@@ -1,29 +1,43 @@
 (function () {
-  // Theme switcher: auto -> dark -> light
-  const order = ["auto", "dark", "light"];
+  const validThemes = ["auto", "dark", "light"];
   const root = document.documentElement;
 
   function applyTheme(mode) {
-    root.setAttribute("data-theme", mode);
-    localStorage.setItem("urui-theme", mode);
+    const safe = validThemes.includes(mode) ? mode : "auto";
+    root.setAttribute("data-theme", safe);
+    localStorage.setItem("urui-theme", safe);
     const label = document.getElementById("theme-label");
-    if (label) label.textContent = mode[0].toUpperCase() + mode.slice(1);
+    if (label) label.textContent = safe[0].toUpperCase() + safe.slice(1);
   }
 
   window.cycleTheme = function () {
     const cur = root.getAttribute("data-theme") || "auto";
-    const next = order[(order.indexOf(cur) + 1) % order.length];
+    const next = validThemes[(validThemes.indexOf(cur) + 1) % validThemes.length];
     applyTheme(next);
   };
 
   window.toggleSidebar = function () {
     const shell = document.getElementById("app-shell");
+    const btn = document.getElementById("sidebar-toggle-btn");
     if (!shell) return;
-    const collapsed = shell.classList.toggle("sidebar-collapsed");
-    localStorage.setItem("urui-sidebar", collapsed ? "collapsed" : "open");
+    if (window.matchMedia("(max-width: 900px)").matches) {
+      const open = shell.classList.toggle("sidebar-mobile-open");
+      if (btn) btn.setAttribute("aria-expanded", String(open));
+    } else {
+      const collapsed = shell.classList.toggle("sidebar-collapsed");
+      localStorage.setItem("urui-sidebar", collapsed ? "collapsed" : "open");
+      if (btn) btn.setAttribute("aria-expanded", String(!collapsed));
+    }
   };
 
-  // Toast helper for mock actions
+  window.closeMobileSidebar = function () {
+    const shell = document.getElementById("app-shell");
+    const btn = document.getElementById("sidebar-toggle-btn");
+    if (shell) shell.classList.remove("sidebar-mobile-open");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  };
+
+  // Safe Toast helper
   let toastTimer = null;
   window.showToast = function (msg) {
     const el = document.getElementById("urui-toast");
@@ -34,44 +48,74 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   };
 
-  // Command palette (Ctrl+K)
+  // Command palette (Ctrl+K) — zero innerHTML, full keyboard navigation
   const commands = [
-    { label: "Dashboard", hint: "Overview", url: "/" },
-    { label: "Clients Hub", hint: "4 clients", url: "/clients" },
-    { label: "Client: Charon", hint: "Windows · Active 11%", url: "/clients/1" },
-    { label: "Client: DietPi", hint: "Linux servers · Online", url: "/clients/3" },
-    { label: "Client: Naiad", hint: "Linux servers · Online", url: "/clients/4" },
+    { label: "Dashboard", hint: "Fleet overview", url: "/" },
+    { label: "Clients Hub", hint: "All backup clients", url: "/clients" },
+    { label: "Add New Client", hint: "Installers & discovery", url: "/clients/add" },
+    { label: "Client: Charon", hint: "Windows", url: "/clients/1" },
+    { label: "Client: DietPi", hint: "Linux servers", url: "/clients/3" },
+    { label: "Client: Naiad", hint: "Linux servers", url: "/clients/4" },
     { label: "Client: Tartarus", hint: "Windows · Offline", url: "/clients/2" },
-    { label: "Activities & Jobs", hint: "1 active · 9 recent", url: "/activities" },
-    { label: "Logs & Live Stream", hint: "Filter & inspect", url: "/logs" },
-    { label: "Storage Telemetry", hint: "149.3 GB / 1.0 TB", url: "/storage" },
-    { label: "Settings & Policies", hint: "3-tier inheritance", url: "/settings" },
+    { label: "Activities & Jobs", hint: "Live & recent", url: "/activities" },
+    { label: "Logs & Diagnostics", hint: "Run inspector", url: "/logs" },
+    { label: "Storage Telemetry", hint: "Trends & allocation", url: "/storage" },
+    { label: "Settings & Policies", hint: "Server & groups", url: "/settings" },
   ];
+
+  let cmdMatches = commands.slice();
+  let cmdIndex = 0;
+  let lastFocused = null;
 
   function renderCmd(filter) {
     const list = document.getElementById("cmd-results");
     if (!list) return;
     const q = (filter || "").trim().toLowerCase();
-    const matches = commands.filter(
+    cmdMatches = commands.filter(
       (c) => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)
     );
-    list.innerHTML = matches
-      .map(
-        (c, i) =>
-          `<a class="cmd-item${i === 0 ? " selected" : ""}" href="${c.url}">
-             <span>${c.label}</span>
-             <span class="muted mono" style="font-size:11.5px">${c.hint}</span>
-           </a>`
-      )
-      .join("") || `<div class="muted" style="padding:14px;text-align:center">No matching views or clients</div>`;
+    if (cmdIndex >= cmdMatches.length) cmdIndex = 0;
+
+    list.replaceChildren();
+    if (cmdMatches.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.style.padding = "14px";
+      empty.style.textAlign = "center";
+      empty.textContent = "No matching views or clients";
+      list.appendChild(empty);
+      return;
+    }
+
+    cmdMatches.forEach((c, i) => {
+      if (!c.url.startsWith("/")) return;
+      const a = document.createElement("a");
+      a.className = "cmd-item" + (i === cmdIndex ? " selected" : "");
+      a.href = c.url;
+      a.setAttribute("role", "option");
+      a.setAttribute("aria-selected", String(i === cmdIndex));
+
+      const left = document.createElement("span");
+      left.textContent = c.label;
+
+      const right = document.createElement("span");
+      right.className = "muted mono";
+      right.style.fontSize = "11.5px";
+      right.textContent = c.hint;
+
+      a.append(left, right);
+      list.appendChild(a);
+    });
   }
 
   window.openCmd = function () {
     const bd = document.getElementById("cmd-backdrop");
     const input = document.getElementById("cmd-input");
     if (!bd || !input) return;
+    lastFocused = document.activeElement;
     bd.classList.add("open");
     input.value = "";
+    cmdIndex = 0;
     renderCmd("");
     setTimeout(() => input.focus(), 10);
   };
@@ -79,6 +123,10 @@
   window.closeCmd = function () {
     const bd = document.getElementById("cmd-backdrop");
     if (bd) bd.classList.remove("open");
+    if (lastFocused && typeof lastFocused.focus === "function") {
+      lastFocused.focus();
+      lastFocused = null;
+    }
   };
 
   document.addEventListener("keydown", (e) => {
@@ -87,6 +135,24 @@
       openCmd();
     } else if (e.key === "Escape") {
       closeCmd();
+      closeMobileSidebar();
+    }
+  });
+
+  // Delegated click handler for safe [data-toast] and [data-copy]
+  document.addEventListener("click", (e) => {
+    const copyEl = e.target.closest("[data-copy]");
+    if (copyEl) {
+      const text = copyEl.getAttribute("data-copy") || "";
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      showToast("Copied to clipboard");
+      return;
+    }
+    const toastEl = e.target.closest("[data-toast]");
+    if (toastEl && !toastEl.disabled) {
+      showToast(toastEl.getAttribute("data-toast") || "");
     }
   });
 
@@ -101,25 +167,94 @@
 
     const input = document.getElementById("cmd-input");
     if (input) {
-      input.addEventListener("input", () => renderCmd(input.value));
+      input.addEventListener("input", () => {
+        cmdIndex = 0;
+        renderCmd(input.value);
+      });
       input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          const first = document.querySelector("#cmd-results .cmd-item");
-          if (first) window.location.href = first.getAttribute("href");
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (cmdMatches.length > 0) {
+            cmdIndex = (cmdIndex + 1) % cmdMatches.length;
+            renderCmd(input.value);
+          }
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (cmdMatches.length > 0) {
+            cmdIndex = (cmdIndex - 1 + cmdMatches.length) % cmdMatches.length;
+            renderCmd(input.value);
+          }
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const chosen = cmdMatches[cmdIndex];
+          if (chosen && chosen.url.startsWith("/")) {
+            window.location.href = chosen.url;
+          }
         }
       });
     }
 
-    // Simple table filter inputs
+    // Table filtering with empty-state row support (supports comma-separated table IDs)
     document.querySelectorAll("[data-filter-table]").forEach((el) => {
       el.addEventListener("input", () => {
-        const target = document.getElementById(el.getAttribute("data-filter-table"));
-        if (!target) return;
+        const ids = (el.getAttribute("data-filter-table") || "").split(",").map((s) => s.trim());
         const q = el.value.trim().toLowerCase();
-        target.querySelectorAll("tbody tr").forEach((row) => {
-          row.style.display = !q || row.textContent.toLowerCase().includes(q) ? "" : "none";
+        ids.forEach((id) => {
+          const table = document.getElementById(id);
+          if (!table) return;
+          const tbody = table.querySelector("tbody");
+          if (!tbody) return;
+          const rows = Array.from(tbody.querySelectorAll("tr:not(.filter-empty-row)"));
+          let visible = 0;
+          rows.forEach((row) => {
+            const match = !q || row.textContent.toLowerCase().includes(q);
+            row.style.display = match ? "" : "none";
+            if (match) visible++;
+          });
+          let emptyRow = tbody.querySelector(".filter-empty-row");
+          if (visible === 0 && rows.length > 0) {
+            if (!emptyRow) {
+              emptyRow = document.createElement("tr");
+              emptyRow.className = "filter-empty-row";
+              const td = document.createElement("td");
+              td.colSpan = 20;
+              td.className = "muted";
+              td.style.textAlign = "center";
+              td.style.padding = "18px";
+              td.textContent = "No matching records found.";
+              emptyRow.appendChild(td);
+              tbody.appendChild(emptyRow);
+            }
+            emptyRow.style.display = "";
+          } else if (emptyRow) {
+            emptyRow.style.display = "none";
+          }
         });
       });
     });
+
+    // Live installer URL generator on /clients/add
+    const newClientInput = document.getElementById("new-client-name");
+    if (newClientInput) {
+      const updateInstallers = () => {
+        const raw = newClientInput.value.trim() || "workstation-01";
+        const safe = encodeURIComponent(raw);
+        const host = newClientInput.getAttribute("data-server-host") || "backup.virag.si";
+        const winUrl = `https://${host}/x?a=download_client&clientname=${safe}&os=windows&lang=en`;
+        const linUrl = `https://${host}/x?a=download_client&clientname=${safe}&os=linux&lang=en`;
+        const linCmd = `TF=$(mktemp) && wget "${linUrl}" -O "$TF" && sudo sh "$TF"; rm -f "$TF"`;
+
+        const winEl = document.getElementById("win-installer-url");
+        const linEl = document.getElementById("lin-installer-cmd");
+        const winCopy = document.getElementById("win-copy-btn");
+        const linCopy = document.getElementById("lin-copy-btn");
+        if (winEl) winEl.textContent = winUrl;
+        if (linEl) linEl.textContent = linCmd;
+        if (winCopy) winCopy.setAttribute("data-copy", winUrl);
+        if (linCopy) linCopy.setAttribute("data-copy", linCmd);
+      };
+      newClientInput.addEventListener("input", updateInstallers);
+      updateInstallers();
+    }
   });
 })();

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Add Client{% endblock %}
+{% block crumb %}Clients / Add New Client{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Add New Client</h1>
+    <p class="page-subtitle">Register an Internet/active client with pre-configured installers, or discover a passive client across networks.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/clients" class="btn">← Back to Clients</a>
+  </div>
+</div>
+
+<div class="grid-main-side">
+  <!-- Internet / Active Client + Pre-configured Installer Generator -->
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">1. Internet / Active Client &amp; Pre-Configured Installers</h2>
+      <span class="badge badge-accent">Recommended</span>
+    </div>
+    <div class="card-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div class="grid-2">
+        <div>
+          <label for="new-client-name" style="display:block;font-weight:600;margin-bottom:5px;font-size:13px">Client computer name</label>
+          <input id="new-client-name" class="input mono" style="width:100%" value="workstation-01" data-server-host="{{ overview.server_host }}" placeholder="e.g. laptop-work" />
+        </div>
+        <div>
+          <label for="new-client-group" style="display:block;font-weight:600;margin-bottom:5px;font-size:13px">Assign to group</label>
+          <select id="new-client-group" class="select" style="width:100%">
+            {% for g in groups %}
+            <option value="{{ g.name }}">{{ g.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" data-toast="Mock: Registered new Internet/active client on server">Register Client</button>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:12px">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+            <strong style="font-size:13px">Windows Pre-Configured Installer URL</strong>
+            <button id="win-copy-btn" type="button" class="btn btn-sm" data-copy="">Copy URL</button>
+          </div>
+          <div id="win-installer-url" class="code-block"></div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+            <strong style="font-size:13px">Linux One-Line Installer Command</strong>
+            <button id="lin-copy-btn" type="button" class="btn btn-sm" data-copy="">Copy Command</button>
+          </div>
+          <div id="lin-installer-cmd" class="code-block"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Passive Discovery + Server Identity -->
+  <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">2. Discover Passive Client</h2>
+      </div>
+      <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
+        <p class="muted" style="margin:0;font-size:12.5px">Add a client on another subnet/VLAN by IP address or hostname when UDP broadcast discovery cannot reach it.</p>
+        <label for="passive-host" style="font-weight:600;font-size:13px">Hostname or IP address</label>
+        <input id="passive-host" class="input mono" style="width:100%" placeholder="100.64.0.42 or host.lan" />
+        <div>
+          <button type="button" class="btn" data-toast="Mock: Added passive client discovery target">Add Discovery Target</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Auto-Discovery &amp; Server Identity</h2>
+      </div>
+      <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
+        <p class="muted" style="margin:0;font-size:12.5px">Clients on the same LAN auto-discover this server. For manual client configuration, use the identity below:</p>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+            <span class="faint" style="font-size:12px">Server Identity</span>
+            <button type="button" class="btn btn-sm" data-copy="{{ overview.server_identity }}">Copy</button>
+          </div>
+          <div class="code-block">{{ overview.server_identity }}</div>
+        </div>
+        <div>
+          <span class="faint" style="font-size:12px;display:block;margin-bottom:4px">Server Public Key (fingerprint)</span>
+          <div class="code-block">{{ overview.server_pubkey_short }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

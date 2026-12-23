@@ -6,11 +6,11 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Clients</h1>
-    <p class="page-subtitle">Unified fleet view — click any client to open its Backups, Activities, Logs, and Overrides.</p>
+    <p class="page-subtitle">Unified fleet view — click any client to open Backups, Activities, Logs, Storage, and Overrides.</p>
   </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <input type="search" class="input" placeholder="Filter clients, group, OS, IP…" data-filter-table="clients-table" style="min-width:230px" />
-    <button class="btn btn-primary" onclick="showToast('Mock: Add Client wizard (Internet / Passive / Installer)')">+ Add Client</button>
+  <div class="page-actions">
+    <input type="search" class="input" placeholder="Filter clients, group, OS, IP…" data-filter-table="clients-table" aria-label="Filter clients" style="min-width:220px" />
+    <a href="/clients/add" class="btn btn-primary">+ Add Client</a>
   </div>
 </div>
 
@@ -21,9 +21,9 @@
         <tr>
           <th>Client</th>
           <th>Group</th>
-          <th>Online / Last Seen</th>
-          <th>Last File Backup</th>
-          <th>OS &amp; Version</th>
+          <th>Status</th>
+          <th>File Backup</th>
+          <th>Image Backup</th>
           <th style="text-align:right">Storage</th>
           <th style="text-align:right">Actions</th>
         </tr>
@@ -32,15 +32,17 @@
         {% for c in clients %}
         <tr>
           <td>
-            <div style="display:flex;align-items:center;gap:8px">
-              <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}"></span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" aria-hidden="true"></span>
               <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
-              {% if c.has_overrides %}<span class="badge badge-neutral" title="Has client-specific settings overrides">* override</span>{% endif %}
+              {% if c.has_overrides %}<span class="badge badge-neutral" title="Client has custom settings overrides">* override</span>{% endif %}
             </div>
-            <div class="mono faint" style="font-size:11.5px;margin-left:16px">{{ c.ip }}</div>
+            <div class="faint" style="font-size:11.5px;margin-left:16px">
+              <span class="mono">{{ c.ip }}</span> · {{ c.os_version }} · <span class="mono">v{{ c.client_version }}</span>
+            </div>
           </td>
           <td><span class="badge badge-neutral">{{ c.group }}</span></td>
-          <td>
+          <td class="nowrap">
             {% if c.online %}
               <span class="badge badge-ok">Online</span>
             {% else %}
@@ -48,24 +50,36 @@
             {% endif %}
             <div class="mono faint" style="font-size:11.5px;margin-top:3px">{{ c.last_seen }}</div>
           </td>
-          <td>
+          <td class="nowrap">
             {% if let Some(lbl) = c.active_label %}
               <span class="badge badge-accent">{{ lbl }}</span>
+            {% else if c.recent_errors > 0 %}
+              <span class="badge badge-warn">{{ c.recent_errors }} err (7d)</span>
             {% else %}
               <span class="badge badge-ok">Ok</span>
             {% endif %}
             <div class="mono muted" style="font-size:11.5px;margin-top:3px">{{ c.last_file_backup }}</div>
           </td>
-          <td>
-            <div style="font-size:12.5px">{{ c.os_version }}</div>
-            <div class="mono faint" style="font-size:11.5px">Client v{{ c.client_version }}</div>
+          <td class="nowrap">
+            {% if c.image_disabled %}
+              <span class="badge badge-neutral">Disabled</span>
+            {% else if c.image_ok %}
+              <span class="badge badge-ok">Ok</span>
+              <div class="mono muted" style="font-size:11.5px;margin-top:3px">{{ c.last_image_backup }}</div>
+            {% else %}
+              <span class="badge badge-warn">Attention</span>
+            {% endif %}
           </td>
-          <td class="mono" style="text-align:right">
+          <td class="mono nowrap" style="text-align:right">
             <div>{{ c.storage_human }}</div>
             <div class="faint" style="font-size:11.5px">{{ c.storage_pct }}%</div>
           </td>
-          <td style="text-align:right;white-space:nowrap">
-            <button class="btn btn-sm" onclick="showToast('Mock: Started incremental file backup on {{ c.name }}')">Incr</button>
+          <td class="nowrap" style="text-align:right">
+            {% if c.online %}
+              <button type="button" class="btn btn-sm" data-toast="Mock: Started incremental file backup on {{ c.name }}">Incr</button>
+            {% else %}
+              <button type="button" class="btn btn-sm" disabled title="Client is currently offline">Offline</button>
+            {% endif %}
             <a href="/clients/{{ c.id }}" class="btn btn-sm btn-primary">Open</a>
           </td>
         </tr>

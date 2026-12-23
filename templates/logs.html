@@ -6,46 +6,54 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Logs</h1>
-    <p class="page-subtitle">Filterable backup logs with inline terminal inspector.</p>
+    <p class="page-subtitle">Select any backup run below to inspect its detailed log entries.</p>
   </div>
-  <input type="search" class="input" placeholder="Search logs…" data-filter-table="logs-table" style="min-width:220px" />
+  <input type="search" class="input" placeholder="Search logs…" data-filter-table="logs-table" aria-label="Search logs" style="min-width:220px" />
 </div>
 
-<div class="grid-main-side">
-  <div class="card">
-    <div class="card-header"><h2 class="card-title">Historical Runs</h2></div>
-    <div class="table-wrap">
-      <table id="logs-table" class="data-table">
-        <thead><tr><th>Client</th><th>Backup Time</th><th>Action</th><th>Errors</th><th>Warnings</th></tr></thead>
-        <tbody>
-          {% for l in logs %}
-          <tr>
-            <td><a href="/clients/{{ l.client_id }}" class="cell-link">{{ l.client_name }}</a></td>
-            <td class="mono muted">{{ l.backup_time }}</td>
-            <td>{{ l.action }}</td>
-            <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
-            <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Historical Runs</h2></div>
+  <div class="table-wrap">
+    <table id="logs-table" class="data-table">
+      <thead><tr><th>Client</th><th>Backup Time</th><th>Action</th><th>Errors</th><th>Warnings</th><th style="text-align:right">Inspect</th></tr></thead>
+      <tbody>
+        {% for l in logs %}
+        <tr {% if selected_log.id == l.id %}class="row-selected"{% endif %}>
+          <td class="nowrap"><a href="/clients/{{ l.client_id }}" class="cell-link">{{ l.client_name }}</a></td>
+          <td class="mono muted nowrap">{{ l.backup_time }}</td>
+          <td>{{ l.action }}</td>
+          <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
+          <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>
+          <td style="text-align:right">
+            <a href="/logs?log={{ l.id }}&amp;level={{ active_level }}" class="btn btn-sm {% if selected_log.id == l.id %}btn-primary{% endif %}">
+              {% if selected_log.id == l.id %}Viewing{% else %}Inspect{% endif %}
+            </a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Log Inspector · {{ selected_log.client_name }} ({{ selected_log.backup_time }})</h2>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <a href="/logs?log={{ selected_log.id }}&amp;level=all" class="btn btn-sm {% if active_level == "all" %}btn-primary{% endif %}">All</a>
+      <a href="/logs?log={{ selected_log.id }}&amp;level=warn" class="btn btn-sm {% if active_level == "warn" %}btn-primary{% endif %}">Warnings+</a>
+      <a href="/logs?log={{ selected_log.id }}&amp;level=error" class="btn btn-sm {% if active_level == "error" %}btn-primary{% endif %}">Errors</a>
+      <span class="badge badge-err mono">{{ selected_log.errors }} err · {{ selected_log.warnings }} warn</span>
     </div>
   </div>
-
-  <div class="card">
-    <div class="card-header">
-      <h2 class="card-title">Log Inspector · Charon (23/12/26 12:36)</h2>
-      <span class="badge badge-err mono">3 err · 2 warn</span>
+  <div class="log-box">
+    {% for line in log_lines %}
+    <div class="log-row lvl-{{ line.level }}">
+      <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center;font-size:10.5px">{{ line.level }}</span>
+      <span class="faint nowrap log-time">{{ line.time }}</span>
+      <span style="overflow-wrap:anywhere">{{ line.message }}</span>
     </div>
-    <div class="log-box">
-      {% for line in log_lines %}
-      <div class="log-row lvl-{{ line.level }}">
-        <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center;font-size:10.5px">{{ line.level }}</span>
-        <span class="faint">{{ line.time }}</span>
-        <span style="word-break:break-word">{{ line.message }}</span>
-      </div>
-      {% endfor %}
-    </div>
+    {% endfor %}
   </div>
 </div>
 {% endblock %}

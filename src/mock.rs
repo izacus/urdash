@@ -8,10 +8,30 @@ pub struct MockStore {
     pub activities: Vec<ActivityItem>,
     pub snapshots: Vec<BackupSnapshot>,
     pub logs: Vec<LogSummary>,
-    pub log_lines: Vec<LogLine>,
     pub storage_series_day: Vec<StoragePoint>,
     pub groups: Vec<GroupInfo>,
     pub server_settings: Vec<SettingField>,
+}
+
+pub fn encode_uri_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+pub fn sanitize_path(raw: &str) -> String {
+    raw.split('/')
+        .filter(|seg| !seg.is_empty() && *seg != "." && *seg != ".." && !seg.contains('\\') && !seg.chars().any(|c| c.is_control()))
+        .take(16)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 impl MockStore {
@@ -19,10 +39,12 @@ impl MockStore {
         let overview = ServerOverview {
             server_version: "2.5.39".into(),
             server_host: "backup.virag.si".into(),
+            server_identity: "#I04A9F2C81B7E6D55A19C04E2B8F71D3A".into(),
+            server_pubkey_short: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A…9f2e".into(),
             storage_path: "/backups".into(),
-            quota_human: "1.0 TB".into(),
-            used_human: "149.3 GB".into(),
-            used_pct: 14.9,
+            quota_human: "1.0 TiB".into(),
+            used_human: "149.3 GiB".into(),
+            used_pct: 14.6,
             max_concurrent: 2,
             cleanup_window: "1-7/1-3 (Daily 01:00–03:00)".into(),
             image_backups_disabled: true,
@@ -38,18 +60,25 @@ impl MockStore {
                 status_code: "incr_file".into(),
                 last_seen: "23/12/26 15:19".into(),
                 last_file_backup: "21/12/26 12:30".into(),
-                file_ok: true,
+                last_image_backup: "Disabled".into(),
+                file_ok: false,
+                image_ok: false,
                 image_disabled: true,
                 ip: "100.64.0.14".into(),
                 client_version: "2.5.32".into(),
                 os_simple: "Windows".into(),
                 os_version: "Windows 11 Workstation".into(),
                 has_overrides: true,
+                file_storage_bytes: 85_813_442_969,
+                file_storage_human: "79.92 GiB".into(),
+                image_storage_bytes: 0,
+                image_storage_human: "0 B".into(),
                 storage_bytes: 85_813_442_969,
-                storage_human: "79.92 GB".into(),
+                storage_human: "79.92 GiB".into(),
                 storage_pct: 53.5,
                 active_progress: Some(11),
-                active_label: Some("Incremental file backup · 11%".into()),
+                active_label: Some("Incr file · 11%".into()),
+                recent_errors: 9,
             },
             Client {
                 id: 3,
@@ -59,18 +88,25 @@ impl MockStore {
                 status_code: "ok".into(),
                 last_seen: "23/12/26 15:19".into(),
                 last_file_backup: "22/12/26 19:29".into(),
+                last_image_backup: "Disabled".into(),
                 file_ok: true,
+                image_ok: false,
                 image_disabled: true,
                 ip: "100.64.0.21".into(),
                 client_version: "2.5.31".into(),
                 os_simple: "Linux".into(),
-                os_version: "Debian GNU/Linux 13 (trixie)".into(),
+                os_version: "Debian 13 (trixie)".into(),
                 has_overrides: false,
+                file_storage_bytes: 3_951_369_912,
+                file_storage_human: "3.68 GiB".into(),
+                image_storage_bytes: 0,
+                image_storage_human: "0 B".into(),
                 storage_bytes: 3_951_369_912,
-                storage_human: "3.68 GB".into(),
+                storage_human: "3.68 GiB".into(),
                 storage_pct: 2.5,
                 active_progress: None,
                 active_label: None,
+                recent_errors: 0,
             },
             Client {
                 id: 4,
@@ -80,18 +116,25 @@ impl MockStore {
                 status_code: "ok".into(),
                 last_seen: "23/12/26 15:19".into(),
                 last_file_backup: "22/12/26 19:48".into(),
+                last_image_backup: "Disabled".into(),
                 file_ok: true,
+                image_ok: false,
                 image_disabled: true,
                 ip: "100.64.0.22".into(),
                 client_version: "2.5.31".into(),
                 os_simple: "Linux".into(),
-                os_version: "Debian GNU/Linux 13 (trixie); Kernel 6.12.122+deb13-cloud-amd64 x86_64".into(),
+                os_version: "Debian 13 (trixie) · 6.12-cloud-amd64".into(),
                 has_overrides: true,
+                file_storage_bytes: 6_506_875_781,
+                file_storage_human: "6.06 GiB".into(),
+                image_storage_bytes: 0,
+                image_storage_human: "0 B".into(),
                 storage_bytes: 6_506_875_781,
-                storage_human: "6.06 GB".into(),
+                storage_human: "6.06 GiB".into(),
                 storage_pct: 4.1,
                 active_progress: None,
                 active_label: None,
+                recent_errors: 0,
             },
             Client {
                 id: 2,
@@ -101,21 +144,29 @@ impl MockStore {
                 status_code: "offline".into(),
                 last_seen: "23/12/26 14:14".into(),
                 last_file_backup: "22/12/26 22:14".into(),
-                file_ok: true,
+                last_image_backup: "Disabled".into(),
+                file_ok: false,
+                image_ok: false,
                 image_disabled: true,
                 ip: "100.64.0.18".into(),
                 client_version: "2.5.32".into(),
                 os_simple: "Windows".into(),
                 os_version: "Windows 11 Desktop".into(),
                 has_overrides: false,
+                file_storage_bytes: 64_048_699_801,
+                file_storage_human: "59.65 GiB".into(),
+                image_storage_bytes: 0,
+                image_storage_human: "0 B".into(),
                 storage_bytes: 64_048_699_801,
-                storage_human: "59.65 GB".into(),
+                storage_human: "59.65 GiB".into(),
                 storage_pct: 39.9,
                 active_progress: None,
                 active_label: None,
+                recent_errors: 10,
             },
         ];
 
+        // Mathematically consistent: 2.37 GB remaining @ 18.6 Mbit/s ≈ 17 min
         let active_jobs = vec![ActiveJob {
             id: 58,
             client_id: 1,
@@ -123,14 +174,26 @@ impl MockStore {
             action: "Incremental file backup".into(),
             details: "Users/Jernej".into(),
             percent: 11,
-            done_human: "314.26 MB".into(),
+            done_human: "314.3 MB".into(),
             total_human: "2.68 GB".into(),
             eta: "17 min".into(),
-            speed: "1.8 Mbit/s".into(),
+            speed: "18.6 Mbit/s".into(),
             queue_files: 1,
         }];
 
         let activities = vec![
+            ActivityItem {
+                id: 57,
+                client_id: 1,
+                client_name: "Charon".into(),
+                action: "Incremental file backup (failed)".into(),
+                details: "Path too long (code 36)".into(),
+                started_at: "23/12/26 12:28".into(),
+                duration: "8 min".into(),
+                storage_delta: "0 B".into(),
+                is_deletion: false,
+                is_restore: false,
+            },
             ActivityItem {
                 id: 42,
                 client_id: 2,
@@ -243,43 +306,30 @@ impl MockStore {
 
         let snapshots = vec![
             // DietPi (ID 3)
-            BackupSnapshot { id: 50, client_id: 3, backup_time: "22/12/26 19:29".into(), incremental: true, size_human: "267.29 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 43, client_id: 3, backup_time: "21/12/26 19:24".into(), incremental: true, size_human: "222.25 MB".into(), archived: false, can_delete: true },
-            BackupSnapshot { id: 39, client_id: 3, backup_time: "20/12/26 19:22".into(), incremental: true, size_human: "212.32 MB".into(), archived: false, can_delete: true },
-            BackupSnapshot { id: 21, client_id: 3, backup_time: "15/12/26 19:13".into(), incremental: false, size_human: "2.17 GB".into(), archived: true, can_delete: true },
+            BackupSnapshot { id: 50, client_id: 3, backup_time: "22/12/26 19:29".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "267.29 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 43, client_id: 3, backup_time: "21/12/26 19:24".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "222.25 MB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 39, client_id: 3, backup_time: "20/12/26 19:22".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "212.32 MB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 21, client_id: 3, backup_time: "15/12/26 19:13".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "2.17 GB".into(), archived: true, can_delete: true },
             // Charon (ID 1)
-            BackupSnapshot { id: 41, client_id: 1, backup_time: "21/12/26 12:30".into(), incremental: true, size_human: "571.02 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 38, client_id: 1, backup_time: "20/12/26 00:49".into(), incremental: true, size_human: "1.35 GB".into(), archived: false, can_delete: true },
-            BackupSnapshot { id: 19, client_id: 1, backup_time: "11/12/26 09:37".into(), incremental: false, size_human: "74.20 GB".into(), archived: true, can_delete: true },
+            BackupSnapshot { id: 41, client_id: 1, backup_time: "21/12/26 12:30".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "571.02 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 38, client_id: 1, backup_time: "20/12/26 00:49".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "1.35 GB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 19, client_id: 1, backup_time: "11/12/26 09:37".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "74.20 GB".into(), archived: true, can_delete: true },
             // Naiad (ID 4)
-            BackupSnapshot { id: 52, client_id: 4, backup_time: "22/12/26 19:48".into(), incremental: true, size_human: "157.40 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 24, client_id: 4, backup_time: "15/12/26 19:34".into(), incremental: false, size_human: "4.82 GB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 52, client_id: 4, backup_time: "22/12/26 19:48".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "157.40 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 24, client_id: 4, backup_time: "15/12/26 19:34".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "4.82 GB".into(), archived: false, can_delete: true },
             // Tartarus (ID 2)
-            BackupSnapshot { id: 56, client_id: 2, backup_time: "22/12/26 22:14".into(), incremental: true, size_human: "120.67 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 31, client_id: 2, backup_time: "16/12/26 21:05".into(), incremental: false, size_human: "56.10 GB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 56, client_id: 2, backup_time: "22/12/26 22:14".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "120.67 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 31, client_id: 2, backup_time: "16/12/26 21:05".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "56.10 GB".into(), archived: false, can_delete: true },
         ];
 
         let logs = vec![
-            LogSummary { id: 101, client_id: 1, client_name: "Charon".into(), backup_time: "23/12/26 12:36".into(), errors: 3, warnings: 2, action: "Incremental file backup".into() },
-            LogSummary { id: 102, client_id: 2, client_name: "Tartarus".into(), backup_time: "22/12/26 20:53".into(), errors: 5, warnings: 1, action: "Resumed incremental file backup".into() },
-            LogSummary { id: 103, client_id: 1, client_name: "Charon".into(), backup_time: "22/12/26 20:53".into(), errors: 6, warnings: 4, action: "Incremental file backup".into() },
-            LogSummary { id: 104, client_id: 2, client_name: "Tartarus".into(), backup_time: "21/12/26 17:56".into(), errors: 5, warnings: 0, action: "Incremental file backup".into() },
-            LogSummary { id: 105, client_id: 4, client_name: "Naiad".into(), backup_time: "15/12/26 19:34".into(), errors: 2, warnings: 0, action: "Full file backup".into() },
-            LogSummary { id: 106, client_id: 3, client_name: "DietPi".into(), backup_time: "15/12/26 18:55".into(), errors: 3, warnings: 0, action: "Full file backup".into() },
-            LogSummary { id: 107, client_id: 1, client_name: "Charon".into(), backup_time: "11/12/26 09:37".into(), errors: 2, warnings: 374, action: "Resumed full file backup".into() },
-        ];
-
-        let log_lines = vec![
-            LogLine { level: "Info".into(), time: "23/12/26 12:28".into(), message: "Starting scheduled incremental file backup...".into() },
-            LogLine { level: "Warning".into(), time: "23/12/26 12:30".into(), message: "Restarting shadow copy of C:\\ because it was started by this server".into() },
-            LogLine { level: "Info".into(), time: "23/12/26 12:30".into(), message: "Indexing of \"Users\" done. 34112 filesystem lookups 0 db lookups and 0 db updates".into() },
-            LogLine { level: "Info".into(), time: "23/12/26 12:30".into(), message: "Charon: Calculating file tree differences...".into() },
-            LogLine { level: "Warning".into(), time: "23/12/26 12:34".into(), message: "Filename \"node_modules/...\" too long. Shortening it and appending hash.".into() },
-            LogLine { level: "Error".into(), time: "23/12/26 12:34".into(), message: "Creating directory \"/backups/Charon/261223-1228/...\" failed. - File name too long (code: 36)".into() },
-            LogLine { level: "Info".into(), time: "23/12/26 12:36".into(), message: "Transferred 55.9999 MB - Average speed: 1.90507 MBit/s (Before compression: 141.155 MB, ratio: 2.52x)".into() },
-            LogLine { level: "Info".into(), time: "23/12/26 12:36".into(), message: "1.26323 GB of files were already present on the server and did not need to be transferred".into() },
-            LogLine { level: "Error".into(), time: "23/12/26 12:36".into(), message: "Fatal error during backup. Backup not completed".into() },
-            LogLine { level: "Error".into(), time: "23/12/26 12:36".into(), message: "Backup failed".into() },
+            LogSummary { id: 101, client_id: 1, client_name: "Charon".into(), backup_time: "23/12/26 12:36".into(), errors: 3, warnings: 2, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 102, client_id: 2, client_name: "Tartarus".into(), backup_time: "22/12/26 22:14".into(), errors: 5, warnings: 1, action: "Resumed incremental file backup".into(), within_7d: true },
+            LogSummary { id: 103, client_id: 1, client_name: "Charon".into(), backup_time: "22/12/26 20:53".into(), errors: 6, warnings: 4, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 104, client_id: 2, client_name: "Tartarus".into(), backup_time: "21/12/26 17:56".into(), errors: 5, warnings: 0, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 105, client_id: 4, client_name: "Naiad".into(), backup_time: "15/12/26 19:34".into(), errors: 2, warnings: 0, action: "Full file backup".into(), within_7d: false },
+            LogSummary { id: 106, client_id: 3, client_name: "DietPi".into(), backup_time: "15/12/26 18:55".into(), errors: 3, warnings: 0, action: "Full file backup".into(), within_7d: false },
+            LogSummary { id: 107, client_id: 1, client_name: "Charon".into(), backup_time: "11/12/26 09:37".into(), errors: 2, warnings: 374, action: "Resumed full file backup".into(), within_7d: false },
         ];
 
         let storage_series_day = vec![
@@ -304,22 +354,23 @@ impl MockStore {
                 name: "Windows".into(),
                 members: vec!["Charon".into(), "Tartarus".into()],
                 description: "Workstations with VSS shadow copies and workstation exclude patterns".into(),
-                overrides_count: 4,
+                overrides_count: 2,
             },
             GroupInfo {
                 name: "Linux servers".into(),
                 members: vec!["DietPi".into(), "Naiad".into()],
                 description: "Debian 13 servers backing up /etc, /home, /var/lib, and service state".into(),
-                overrides_count: 3,
+                overrides_count: 2,
             },
             GroupInfo {
                 name: "Linux".into(),
                 members: vec![],
                 description: "General Linux desktop/laptop profile".into(),
-                overrides_count: 2,
+                overrides_count: 1,
             },
         ];
 
+        // Pure Server Defaults only (no leaked Windows/Charon overrides!)
         let server_settings = vec![
             SettingField {
                 key: "backupfolder".into(),
@@ -328,7 +379,7 @@ impl MockStore {
                 value: "/backups".into(),
                 source: "server".into(),
                 source_label: "Server default".into(),
-                help: "Root filesystem directory where UrBackup stores client backups.".into(),
+                help: "Root directory where UrBackup stores client backups.".into(),
                 kind: "text".into(),
             },
             SettingField {
@@ -338,7 +389,7 @@ impl MockStore {
                 value: "1T".into(),
                 source: "server".into(),
                 source_label: "Server default".into(),
-                help: "Maximum storage UrBackup targets before pruning old non-archived backups.".into(),
+                help: "Target cap before pruning old non-archived backups.".into(),
                 kind: "text".into(),
             },
             SettingField {
@@ -358,42 +409,52 @@ impl MockStore {
                 value: "1-7/1-3".into(),
                 source: "server".into(),
                 source_label: "Server default".into(),
-                help: "Every day (Mon–Sun), 01:00–03:00.".into(),
+                help: "Daily 01:00–03:00 (Mon–Sun).".into(),
                 kind: "schedule".into(),
             },
             SettingField {
                 key: "no_images".into(),
-                label: "Do not do image backups".into(),
-                category: "Server".into(),
+                label: "Disable image backups globally".into(),
+                category: "Image Backups".into(),
                 value: "true".into(),
                 source: "server".into(),
                 source_label: "Server default".into(),
-                help: "Disables disk image backups globally across the server.".into(),
+                help: "When enabled, disk image backups (VHD/VHDZ) are skipped unless overridden.".into(),
                 kind: "bool".into(),
+            },
+            SettingField {
+                key: "image_file_format".into(),
+                label: "Image backup format".into(),
+                category: "Image Backups".into(),
+                value: "VHDZ (compressed)".into(),
+                source: "server".into(),
+                source_label: "Server default".into(),
+                help: "Container format for Windows/Linux volume image backups.".into(),
+                kind: "text".into(),
             },
             SettingField {
                 key: "exclude_files".into(),
                 label: "Excluded files (wildcard patterns)".into(),
                 category: "File Backups".into(),
-                value: "*/node_modules/*\n*/target/*\n*.tmp\n*\\AppData\\Local\\Temp\\*\n*\\Cache\\*".into(),
-                source: "group".into(),
-                source_label: "Inherited from Windows".into(),
+                value: "*/node_modules/*\n*/target/*\n*.tmp".into(),
+                source: "server".into(),
+                source_label: "Server default".into(),
                 help: "One pattern per line (serialized to semicolon-separated string for UrBackup).".into(),
                 kind: "list".into(),
             },
             SettingField {
                 key: "update_freq_incr".into(),
-                label: "Interval for incremental file backups".into(),
+                label: "Incremental file backup interval".into(),
                 category: "File Backups".into(),
                 value: "24 hours".into(),
-                source: "client".into(),
-                source_label: "Overridden on Charon".into(),
-                help: "How often incremental file backups are triggered.".into(),
+                source: "server".into(),
+                source_label: "Server default".into(),
+                help: "How often incremental file backups are scheduled.".into(),
                 kind: "text".into(),
             },
             SettingField {
                 key: "max_file_incr".into(),
-                label: "Maximal number of incremental file backups".into(),
+                label: "Max incremental file backups".into(),
                 category: "File Backups".into(),
                 value: "30".into(),
                 source: "server".into(),
@@ -410,7 +471,6 @@ impl MockStore {
             activities,
             snapshots,
             logs,
-            log_lines,
             storage_series_day,
             groups,
             server_settings,
@@ -421,33 +481,143 @@ impl MockStore {
         self.clients.iter().find(|c| c.id == id)
     }
 
-    pub fn files_for_path(&self, _backup_id: u64, path: &str) -> Vec<FileEntry> {
-        match path {
-            "" | "/" => vec![
-                FileEntry { name: "dietpi_boot".into(), path: "dietpi_boot".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "dietpi_userdata".into(), path: "dietpi_userdata".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 18:10".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "etc".into(), path: "etc".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 14:02".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "home".into(), path: "home".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "21/12/26 20:41".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "root".into(), path: "root".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "20/12/26 11:05".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "var_lib_dietpi".into(), path: "var_lib_dietpi".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 19:20".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "var_lib_letsencrypt".into(), path: "var_lib_letsencrypt".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "19/12/26 03:12".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "var_lib_mosquitto".into(), path: "var_lib_mosquitto".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 19:00".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "var_lib_tailscale".into(), path: "var_lib_tailscale".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 16:45".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "www".into(), path: "www".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "21/12/26 09:30".into(), accessed: "22/12/26 19:29".into() },
+    /// Computes effective 3-tier settings specifically for `client` (`Server -> Group -> Client`).
+    pub fn effective_settings_for(&self, client: &Client) -> Vec<SettingField> {
+        let mut fields = self.server_settings.clone();
+
+        for f in &mut fields {
+            if client.group == "Windows" && f.key == "exclude_files" {
+                f.value = "*/node_modules/*\n*/target/*\n*.tmp\n*\\AppData\\Local\\Temp\\*\n*\\Cache\\*".into();
+                f.source = "group".into();
+                f.source_label = "Inherited from Windows".into();
+            } else if client.group == "Linux servers" && f.key == "exclude_files" {
+                f.value = "/tmp/*\n/var/cache/*\n/var/tmp/*\n*.swp".into();
+                f.source = "group".into();
+                f.source_label = "Inherited from Linux servers".into();
+            }
+
+            if client.name == "Charon" && f.key == "update_freq_incr" {
+                f.value = "12 hours".into();
+                f.source = "client".into();
+                f.source_label = "Overridden on Charon".into();
+            } else if client.name == "Naiad" && f.key == "max_file_incr" {
+                f.value = "14".into();
+                f.source = "client".into();
+                f.source_label = "Overridden on Naiad".into();
+            }
+        }
+        fields
+    }
+
+    pub fn log_lines_for(&self, log_id: u64) -> Vec<LogLine> {
+        match log_id {
+            101 => vec![
+                LogLine { level: "Info".into(), time: "23/12/26 12:28".into(), message: "Starting scheduled incremental file backup...".into() },
+                LogLine { level: "Warning".into(), time: "23/12/26 12:30".into(), message: "Restarting shadow copy of C:\\ because it was started by this server".into() },
+                LogLine { level: "Info".into(), time: "23/12/26 12:30".into(), message: "Indexing of \"Users\" done. 34112 filesystem lookups 0 db lookups".into() },
+                LogLine { level: "Warning".into(), time: "23/12/26 12:34".into(), message: "Filename \"node_modules/...\" too long. Shortening it and appending hash.".into() },
+                LogLine { level: "Error".into(), time: "23/12/26 12:34".into(), message: "Creating directory \"/backups/Charon/261223-1228/...\" failed — File name too long (code: 36)".into() },
+                LogLine { level: "Info".into(), time: "23/12/26 12:36".into(), message: "Transferred 56.0 MB — Average speed: 1.91 Mbit/s (compression ratio: 2.52x)".into() },
+                LogLine { level: "Error".into(), time: "23/12/26 12:36".into(), message: "Fatal error during backup. Backup not completed".into() },
+                LogLine { level: "Error".into(), time: "23/12/26 12:36".into(), message: "Backup failed".into() },
             ],
-            "dietpi_boot" => vec![
-                FileEntry { name: "func".into(), path: "dietpi_boot/func".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
-                FileEntry { name: "misc".into(), path: "dietpi_boot/misc".into(), is_dir: true, size_human: "—".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
-                FileEntry { name: ".dietpi-backup_inc_exc".into(), path: "dietpi_boot/.dietpi-backup_inc_exc".into(), is_dir: false, size_human: "1.34 KB".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
-                FileEntry { name: ".dietpi-backup_settings".into(), path: "dietpi_boot/.dietpi-backup_settings".into(), is_dir: false, size_human: "88 B".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
-                FileEntry { name: "dietpi-autostart".into(), path: "dietpi_boot/dietpi-autostart".into(), is_dir: false, size_human: "11.94 KB".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
-                FileEntry { name: "dietpi-config".into(), path: "dietpi_boot/dietpi-config".into(), is_dir: false, size_human: "103.0 KB".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
-                FileEntry { name: "dietpi-software".into(), path: "dietpi_boot/dietpi-software".into(), is_dir: false, size_human: "683.74 KB".into(), created: "15/12/26 19:13".into(), modified: "22/11/26 00:14".into(), accessed: "22/11/26 10:34".into() },
+            102 | 104 => vec![
+                LogLine { level: "Info".into(), time: "22/12/26 22:11".into(), message: "Resuming incremental file backup for Tartarus...".into() },
+                LogLine { level: "Warning".into(), time: "22/12/26 22:12".into(), message: "Shadow copy volume C:\\ took 14s to initialize".into() },
+                LogLine { level: "Error".into(), time: "22/12/26 22:13".into(), message: "Cannot open locked file C:\\Users\\Jernej\\AppData\\Local\\Temp\\lock.tmp (code: 32)".into() },
+                LogLine { level: "Info".into(), time: "22/12/26 22:14".into(), message: "Transferred 120.67 MB — Backup succeeded with errors".into() },
             ],
-            other => vec![
-                FileEntry { name: format!("{}.conf", other.replace('/', "_")), path: format!("{}/config.conf", other), is_dir: false, size_human: "4.12 KB".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 14:02".into(), accessed: "22/12/26 19:29".into() },
-                FileEntry { name: "state.db".into(), path: format!("{}/state.db", other), is_dir: false, size_human: "2.48 MB".into(), created: "15/12/26 19:13".into(), modified: "22/12/26 19:20".into(), accessed: "22/12/26 19:29".into() },
+            105 => vec![
+                LogLine { level: "Info".into(), time: "15/12/26 19:30".into(), message: "Starting scheduled full file backup for Naiad...".into() },
+                LogLine { level: "Error".into(), time: "15/12/26 19:32".into(), message: "Skipping socket file /var/run/docker.sock".into() },
+                LogLine { level: "Info".into(), time: "15/12/26 19:34".into(), message: "Transferred 4.82 GB — Full file backup completed".into() },
             ],
+            106 => vec![
+                LogLine { level: "Info".into(), time: "15/12/26 18:50".into(), message: "Starting scheduled full file backup for DietPi...".into() },
+                LogLine { level: "Error".into(), time: "15/12/26 18:53".into(), message: "Permission denied reading /var/lib/mosquitto/mosquitto.db.new".into() },
+                LogLine { level: "Info".into(), time: "15/12/26 18:55".into(), message: "Transferred 2.17 GB — Full file backup completed".into() },
+            ],
+            _ => vec![
+                LogLine { level: "Info".into(), time: "22/12/26 20:50".into(), message: "Starting scheduled incremental file backup...".into() },
+                LogLine { level: "Warning".into(), time: "22/12/26 20:51".into(), message: "Client connection interrupted briefly, retrying chunk".into() },
+                LogLine { level: "Error".into(), time: "22/12/26 20:53".into(), message: "Error getting complete file — client went offline".into() },
+            ],
+        }
+    }
+
+    pub fn client_storage_series(&self, client: &Client) -> Vec<StoragePoint> {
+        let ratio = (client.storage_pct / 100.0).max(0.02);
+        self.storage_series_day
+            .iter()
+            .map(|p| StoragePoint {
+                label: p.label.clone(),
+                gb: (p.gb * ratio * 10.0).round() / 10.0,
+            })
+            .collect()
+    }
+
+    pub fn files_for_client_path(&self, client: &Client, clean_path: &str) -> Vec<FileEntry> {
+        let mk = |name: &str, path: &str, is_dir: bool, size: &str, mod_t: &str| FileEntry {
+            name: name.into(),
+            path: path.into(),
+            encoded_path: encode_uri_component(path),
+            is_dir,
+            size_human: size.into(),
+            created: "15/12/26 19:13".into(),
+            modified: mod_t.into(),
+            accessed: "22/12/26 19:29".into(),
+        };
+
+        if client.os_simple == "Windows" {
+            match clean_path {
+                "" => vec![
+                    mk("Users", "Users", true, "—", "22/12/26 18:40"),
+                    mk("Workspace", "Workspace", true, "—", "22/12/26 15:10"),
+                    mk("Documents", "Documents", true, "—", "21/12/26 11:22"),
+                ],
+                "Users" => vec![
+                    mk("Jernej", "Users/Jernej", true, "—", "22/12/26 18:40"),
+                    mk("Public", "Users/Public", true, "—", "15/12/26 09:00"),
+                ],
+                "Users/Jernej" => vec![
+                    mk(".gemini", "Users/Jernej/.gemini", true, "—", "22/12/26 18:40"),
+                    mk(".antigravity", "Users/Jernej/.antigravity", true, "—", "22/12/26 18:12"),
+                    mk("Desktop", "Users/Jernej/Desktop", true, "—", "21/12/26 20:05"),
+                    mk(".gitconfig", "Users/Jernej/.gitconfig", false, "1.12 KB", "19/12/26 10:15"),
+                    mk("notes.md", "Users/Jernej/notes.md", false, "14.8 KB", "22/12/26 17:44"),
+                ],
+                _ => vec![
+                    mk("settings.json", &format!("{clean_path}/settings.json"), false, "3.42 KB", "22/12/26 14:02"),
+                    mk("backup.log", &format!("{clean_path}/backup.log"), false, "28.6 KB", "22/12/26 19:20"),
+                ],
+            }
+        } else {
+            match clean_path {
+                "" => vec![
+                    mk("dietpi_boot", "dietpi_boot", true, "—", "22/11/26 00:14"),
+                    mk("dietpi_userdata", "dietpi_userdata", true, "—", "22/12/26 18:10"),
+                    mk("etc", "etc", true, "—", "22/12/26 14:02"),
+                    mk("home", "home", true, "—", "21/12/26 20:41"),
+                    mk("var_lib_dietpi", "var_lib_dietpi", true, "—", "22/12/26 19:20"),
+                    mk("var_lib_letsencrypt", "var_lib_letsencrypt", true, "—", "19/12/26 03:12"),
+                    mk("var_lib_mosquitto", "var_lib_mosquitto", true, "—", "22/12/26 19:00"),
+                    mk("var_lib_tailscale", "var_lib_tailscale", true, "—", "22/12/26 16:45"),
+                    mk("www", "www", true, "—", "21/12/26 09:30"),
+                ],
+                "dietpi_boot" => vec![
+                    mk("func", "dietpi_boot/func", true, "—", "22/11/26 00:14"),
+                    mk("misc", "dietpi_boot/misc", true, "—", "22/11/26 00:14"),
+                    mk(".dietpi-backup_inc_exc", "dietpi_boot/.dietpi-backup_inc_exc", false, "1.34 KB", "22/11/26 00:14"),
+                    mk(".dietpi-backup_settings", "dietpi_boot/.dietpi-backup_settings", false, "88 B", "22/11/26 00:14"),
+                    mk("dietpi-autostart", "dietpi_boot/dietpi-autostart", false, "11.94 KB", "22/11/26 00:14"),
+                    mk("dietpi-config", "dietpi_boot/dietpi-config", false, "103.0 KB", "22/11/26 00:14"),
+                    mk("dietpi-software", "dietpi_boot/dietpi-software", false, "683.7 KB", "22/11/26 00:14"),
+                ],
+                _ => vec![
+                    mk("config.conf", &format!("{clean_path}/config.conf"), false, "4.12 KB", "22/12/26 14:02"),
+                    mk("state.db", &format!("{clean_path}/state.db"), false, "2.48 MB", "22/12/26 19:20"),
+                ],
+            }
         }
     }
 }

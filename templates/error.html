@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ status_code }} {{ heading }}{% endblock %}
+{% block crumb %}Error {{ status_code }}{% endblock %}
+
+{% block content %}
+<div class="card card-pad" style="max-width:560px;margin:28px auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center">
+  <span class="badge badge-err mono">HTTP {{ status_code }}</span>
+  <h1 class="page-title">{{ heading }}</h1>
+  <p class="muted" style="margin:0">{{ message }}</p>
+  <div style="display:flex;gap:8px;margin-top:6px">
+    <a href="/" class="btn btn-primary">Go to Dashboard</a>
+    <a href="/clients" class="btn">View Clients</a>
+  </div>
+</div>
+{% endblock %}
