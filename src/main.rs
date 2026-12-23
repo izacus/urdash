@@ -62,7 +62,7 @@ struct DashboardTemplate<'a> {
     active_summary: String,
     clamped_used_pct: f64,
     active_jobs: &'a [ActiveJob],
-    clients: &'a [Client],
+    clients: Vec<Client>,
     recent_activities: &'a [ActivityItem],
     storage_svg: String,
     trend_start_label: String,
@@ -310,6 +310,13 @@ async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
         .sum();
     let recent_end = store.activities.len().min(6);
     let (trend_start_label, _, trend_end_label) = trend_labels(&store.storage_series_day);
+    let mut sorted_clients = store.clients.clone();
+    sorted_clients.sort_by(|a, b| {
+        a.group
+            .to_lowercase()
+            .cmp(&b.group.to_lowercase())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 
     HtmlTemplate(DashboardTemplate {
         active_nav: "dashboard",
@@ -322,7 +329,7 @@ async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
         active_summary,
         clamped_used_pct: store.overview.used_pct.clamp(0.0, 100.0),
         active_jobs: &store.active_jobs,
-        clients: &store.clients,
+        clients: sorted_clients,
         recent_activities: &store.activities[..recent_end],
         storage_svg: render_storage_svg(&store.storage_series_day, 130.0, "dashAreaGrad"),
         trend_start_label,
