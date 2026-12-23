@@ -1,5 +1,7 @@
 mod mock;
 mod models;
+#[allow(dead_code)]
+mod urbackup;
 
 use askama::Template;
 use axum::{
@@ -670,11 +672,8 @@ async fn static_handler(Path(path): Path<String>) -> Response {
     }
 }
 
-#[tokio::main]
-async fn main() {
-    let store = Arc::new(MockStore::from_backup_virag_si());
-
-    let app = Router::new()
+fn build_app(store: Arc<MockStore>) -> Router {
+    Router::new()
         .route("/", get(dashboard))
         .route("/clients", get(clients))
         .route("/clients/add", get(add_client))
@@ -687,7 +686,13 @@ async fn main() {
         .route("/static/{*path}", get(static_handler))
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))
-        .with_state(store);
+        .with_state(store)
+}
+
+#[tokio::main]
+async fn main() {
+    let store = Arc::new(MockStore::from_backup_virag_si());
+    let app = build_app(store);
 
     let bind_addr = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
@@ -701,5 +706,121 @@ async fn main() {
     if let Err(err) = axum::serve(listener, app).await {
         eprintln!("Server error: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    async fn get_page(uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
+        let app = build_app(Arc::new(MockStore::from_backup_virag_si()));
+        let res = app
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&bytes).to_string();
+        (status, headers, body)
+    }
+
+    #[tokio::test]
+    async fn core_routes_return_200_and_security_headers() {
+        for path in [
+            "/",
+            "/clients",
+            "/clients/add",
+            "/clients/1",
+            "/clients/3?tab=backups&path=dietpi_boot",
+            "/clients/3?tab=storage",
+            "/clients/3?tab=settings",
+            "/activities",
+            "/logs",
+            "/logs/inspector?log=102&level=error",
+            "/storage",
+            "/settings",
+        ] {
+            let (status, headers, _) = get_page(path).await;
+            assert_eq!(status, StatusCode::OK, "route {path} failed");
+            assert_eq!(headers.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+            assert_eq!(headers.get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+            assert_eq!(headers.get(header::REFERRER_POLICY).unwrap(), "same-origin");
+        }
+    }
+
+    #[tokio::test]
+    async fn dashboard_sorts_fleet_by_group_and_uses_backup_health_kpi() {
+        let (status, _, body) = get_page("/").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Backup Health"));
+        assert!(!body.contains("Online Clients"));
+        assert!(!body.contains("title=\"Has client-level settings overrides\""));
+        let dietpi_pos = body.find("DietPi").unwrap();
+        let charon_row_pos = body.find("data-href=\"/clients/1\"").unwrap();
+        assert!(dietpi_pos < charon_row_pos, "Linux servers should sort before Windows");
+    }
+
+    #[tokio::test]
+    async fn prevents_cross_client_backup_idor_and_path_traversal_xss() {
+        // Snapshot #50 belongs to DietPi (3), NOT Charon (1)
+        let (_, _, body) = get_page("/clients/1?tab=backups&backup=50").await;
+        assert!(!body.contains("Snapshot #50"));
+        assert!(body.contains("Snapshot #41"));
+
+        // Path traversal + XSS attempt in ?path=
+        let (_, _, xss_body) =
+            get_page("/clients/3?tab=backups&path=../../etc/%27%3E%3Cscript%3Ealert(1)%3C/script%3E").await;
+        assert!(!xss_body.contains("<script>alert(1)</script>"));
+        assert!(!xss_body.contains("onclick=\"showToast("));
+    }
+
+    #[tokio::test]
+    async fn client_settings_scope_isolation_and_invalid_tab_fallback() {
+        let (_, _, dietpi_settings) = get_page("/clients/3?tab=settings").await;
+        assert!(dietpi_settings.contains("Inherited from Linux servers"));
+        assert!(!dietpi_settings.contains("Inherited from Windows"));
+        assert!(!dietpi_settings.contains("Overridden on Charon"));
+
+        // Unknown ?tab= must fall back to Overview, NOT Settings
+        let (_, _, bogus_tab) = get_page("/clients/3?tab=bogus").await;
+        assert!(bogus_tab.contains("Latest Snapshots"));
+        assert!(!bogus_tab.contains("Effective Settings &amp; 3-Tier Inheritance"));
+    }
+
+    #[tokio::test]
+    async fn logs_inspector_filters_severity_and_switches_run() {
+        let (status, _, body) = get_page("/logs/inspector?log=102&level=error").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Tartarus"));
+        assert!(body.contains("Cannot open locked file"));
+        assert!(!body.contains("Resuming incremental file backup"));
+    }
+
+    #[tokio::test]
+    async fn storage_renders_per_client_sparklines() {
+        let (status, _, body) = get_page("/storage").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("14d Growth"));
+        assert!(body.contains("sparkGrad1"));
+        assert!(body.contains("sparkGrad3"));
+    }
+
+    #[tokio::test]
+    async fn styled_404_and_static_asset_caching() {
+        let (status, _, body) = get_page("/clients/999").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body.contains("Client Not Found"));
+        assert!(body.contains("Go to Dashboard"));
+
+        let (st_status, headers, js) = get_page("/static/js/core.js").await;
+        assert_eq!(st_status, StatusCode::OK);
+        assert!(headers.contains_key(header::ETAG));
+        assert!(headers.contains_key(header::CACHE_CONTROL));
+        assert!(js.contains("UrUICore"));
     }
 }

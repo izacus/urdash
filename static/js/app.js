@@ -1,19 +1,21 @@
 (function () {
-  const validThemes = ["auto", "dark", "light"];
+  "use strict";
+  const Core = window.UrUICore;
+  if (!Core) return;
+
   const root = document.documentElement;
 
   function applyTheme(mode) {
-    const safe = validThemes.includes(mode) ? mode : "auto";
+    const safe = Core.normalizeTheme(mode);
     root.setAttribute("data-theme", safe);
     localStorage.setItem("urui-theme", safe);
     const label = document.getElementById("theme-label");
-    if (label) label.textContent = safe[0].toUpperCase() + safe.slice(1);
+    if (label) label.textContent = Core.formatThemeLabel(safe);
   }
 
   window.cycleTheme = function () {
     const cur = root.getAttribute("data-theme") || "auto";
-    const next = validThemes[(validThemes.indexOf(cur) + 1) % validThemes.length];
-    applyTheme(next);
+    applyTheme(Core.nextTheme(cur));
   };
 
   window.toggleSidebar = function () {
@@ -37,7 +39,6 @@
     if (btn) btn.setAttribute("aria-expanded", "false");
   };
 
-  // Safe Toast helper
   let toastTimer = null;
   window.showToast = function (msg) {
     const el = document.getElementById("urui-toast");
@@ -48,7 +49,7 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   };
 
-  // Command palette (Ctrl+K) — zero innerHTML, full keyboard navigation
+  // Command palette (Ctrl+K)
   const commands = [
     { label: "Dashboard", hint: "Fleet overview", url: "/" },
     { label: "Clients Hub", hint: "All backup clients", url: "/clients" },
@@ -70,10 +71,7 @@
   function renderCmd(filter) {
     const list = document.getElementById("cmd-results");
     if (!list) return;
-    const q = (filter || "").trim().toLowerCase();
-    cmdMatches = commands.filter(
-      (c) => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)
-    );
+    cmdMatches = Core.filterCommands(commands, filter);
     if (cmdIndex >= cmdMatches.length) cmdIndex = 0;
 
     list.replaceChildren();
@@ -88,7 +86,6 @@
     }
 
     cmdMatches.forEach((c, i) => {
-      if (!c.url.startsWith("/")) return;
       const a = document.createElement("a");
       a.className = "cmd-item" + (i === cmdIndex ? " selected" : "");
       a.href = c.url;
@@ -140,13 +137,11 @@
   });
 
   async function loadLogInspector(logId, level) {
-    if (!logId) return;
+    const paths = Core.buildLogInspectorPaths(logId, level);
     const target = document.getElementById("log-inspector");
-    if (!target) return;
-    const safeLevel = level || "all";
-    const url = `/logs/inspector?log=${encodeURIComponent(logId)}&level=${encodeURIComponent(safeLevel)}`;
+    if (!paths || !target) return;
     try {
-      const res = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } });
+      const res = await fetch(paths.apiUrl, { headers: { "X-Requested-With": "XMLHttpRequest" } });
       if (!res.ok) return;
       const html = await res.text();
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -154,27 +149,27 @@
       if (!fresh) return;
       target.replaceWith(fresh);
 
-      // Update selected row highlight and Inspect/Viewing button states
       document.querySelectorAll("tr[data-log-row]").forEach((tr) => {
-        const isSel = tr.getAttribute("data-log-row") === String(logId);
+        const rowId = tr.getAttribute("data-log-row") || "";
+        const isSel = rowId === String(logId);
         tr.classList.toggle("row-selected", isSel);
         const btn = tr.querySelector("a[data-log-row-btn]");
-        if (btn) {
+        const rowPaths = Core.buildLogInspectorPaths(rowId, paths.level);
+        if (btn && rowPaths) {
           btn.classList.toggle("btn-primary", isSel);
           btn.textContent = isSel ? "Viewing" : "Inspect";
-          btn.setAttribute("href", `/logs?log=${encodeURIComponent(tr.getAttribute("data-log-row") || "")}&level=${encodeURIComponent(safeLevel)}`);
+          btn.setAttribute("href", rowPaths.pageUrl);
         }
       });
 
       if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, "", `/logs?log=${encodeURIComponent(logId)}&level=${encodeURIComponent(safeLevel)}`);
+        window.history.replaceState(null, "", paths.pageUrl);
       }
     } catch (_) {
-      window.location.href = `/logs?log=${encodeURIComponent(logId)}&level=${encodeURIComponent(safeLevel)}`;
+      window.location.href = paths.pageUrl;
     }
   }
 
-  // Delegated click handler for safe [data-toast] and [data-copy]
   document.addEventListener("click", (e) => {
     const copyEl = e.target.closest("[data-copy]");
     if (copyEl) {
@@ -185,45 +180,48 @@
       showToast("Copied to clipboard");
       return;
     }
+
     const toastEl = e.target.closest("[data-toast]");
     if (toastEl && !toastEl.disabled) {
       showToast(toastEl.getAttribute("data-toast") || "");
       return;
     }
 
-    // In-place Log Inspector swap on /logs (row click, Inspect button, or severity filter)
     const levelBtn = e.target.closest("a[data-log-level]");
     if (levelBtn && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      const logId = levelBtn.getAttribute("data-log-id");
-      const level = levelBtn.getAttribute("data-log-level") || "all";
-      loadLogInspector(logId, level);
+      loadLogInspector(levelBtn.getAttribute("data-log-id"), levelBtn.getAttribute("data-log-level"));
       return;
     }
 
     const logRowBtn = e.target.closest("a[data-log-row-btn]");
     if (logRowBtn && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      const logId = logRowBtn.getAttribute("data-log-row-btn");
       const curLevel = document.getElementById("log-inspector")?.getAttribute("data-active-level") || "all";
-      loadLogInspector(logId, curLevel);
+      loadLogInspector(logRowBtn.getAttribute("data-log-row-btn"), curLevel);
       return;
     }
 
     const logRow = e.target.closest("tr[data-log-row]");
-    if (logRow && !e.target.closest("a, button, input, select, label")) {
-      if (window.getSelection && window.getSelection().toString()) return;
-      const logId = logRow.getAttribute("data-log-row");
-      const curLevel = document.getElementById("log-inspector")?.getAttribute("data-active-level") || "all";
-      loadLogInspector(logId, curLevel);
+    if (logRow) {
+      const hasInteractive = Boolean(e.target.closest("a, button, input, select, label"));
+      const sel = window.getSelection ? window.getSelection().toString() : "";
+      if (!hasInteractive && !sel) {
+        const curLevel = document.getElementById("log-inspector")?.getAttribute("data-active-level") || "all";
+        loadLogInspector(logRow.getAttribute("data-log-row"), curLevel);
+      }
       return;
     }
 
     const row = e.target.closest("tr[data-href]");
-    if (row && !e.target.closest("a, button, input, select, label")) {
-      if (window.getSelection && window.getSelection().toString()) return;
+    if (row) {
       const href = row.getAttribute("data-href") || "";
-      if (href.startsWith("/")) {
+      const ok = Core.shouldNavigateRowClick({
+        hasInteractiveAncestor: Boolean(e.target.closest("a, button, input, select, label")),
+        selectedText: window.getSelection ? window.getSelection().toString() : "",
+        href,
+      });
+      if (ok) {
         if (e.ctrlKey || e.metaKey) {
           window.open(href, "_blank", "noopener");
         } else {
@@ -234,8 +232,7 @@
   });
 
   document.addEventListener("DOMContentLoaded", () => {
-    const savedTheme = localStorage.getItem("urui-theme") || "auto";
-    applyTheme(savedTheme);
+    applyTheme(localStorage.getItem("urui-theme") || "auto");
 
     if (localStorage.getItem("urui-sidebar") === "collapsed") {
       const shell = document.getElementById("app-shell");
@@ -251,42 +248,36 @@
       input.addEventListener("keydown", (e) => {
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          if (cmdMatches.length > 0) {
-            cmdIndex = (cmdIndex + 1) % cmdMatches.length;
-            renderCmd(input.value);
-          }
+          cmdIndex = Core.stepCommandIndex(cmdIndex, 1, cmdMatches.length);
+          renderCmd(input.value);
         } else if (e.key === "ArrowUp") {
           e.preventDefault();
-          if (cmdMatches.length > 0) {
-            cmdIndex = (cmdIndex - 1 + cmdMatches.length) % cmdMatches.length;
-            renderCmd(input.value);
-          }
+          cmdIndex = Core.stepCommandIndex(cmdIndex, -1, cmdMatches.length);
+          renderCmd(input.value);
         } else if (e.key === "Enter") {
           e.preventDefault();
           const chosen = cmdMatches[cmdIndex];
-          if (chosen && chosen.url.startsWith("/")) {
+          if (chosen && Core.isSafeInternalUrl(chosen.url)) {
             window.location.href = chosen.url;
           }
         }
       });
     }
 
-    // Table filtering with empty-state row support (supports comma-separated table IDs)
     document.querySelectorAll("[data-filter-table]").forEach((el) => {
       el.addEventListener("input", () => {
         const ids = (el.getAttribute("data-filter-table") || "").split(",").map((s) => s.trim());
-        const q = el.value.trim().toLowerCase();
         ids.forEach((id) => {
           const table = document.getElementById(id);
           if (!table) return;
           const tbody = table.querySelector("tbody");
           if (!tbody) return;
           const rows = Array.from(tbody.querySelectorAll("tr:not(.filter-empty-row)"));
+          const matches = Core.matchTableRows(rows.map((r) => r.textContent || ""), el.value);
           let visible = 0;
-          rows.forEach((row) => {
-            const match = !q || row.textContent.toLowerCase().includes(q);
-            row.style.display = match ? "" : "none";
-            if (match) visible++;
+          rows.forEach((row, idx) => {
+            row.style.display = matches[idx] ? "" : "none";
+            if (matches[idx]) visible++;
           });
           let emptyRow = tbody.querySelector(".filter-empty-row");
           if (visible === 0 && rows.length > 0) {
@@ -310,25 +301,21 @@
       });
     });
 
-    // Live installer URL generator on /clients/add
     const newClientInput = document.getElementById("new-client-name");
     if (newClientInput) {
       const updateInstallers = () => {
-        const raw = newClientInput.value.trim() || "workstation-01";
-        const safe = encodeURIComponent(raw);
-        const host = newClientInput.getAttribute("data-server-host") || "backup.virag.si";
-        const winUrl = `https://${host}/x?a=download_client&clientname=${safe}&os=windows&lang=en`;
-        const linUrl = `https://${host}/x?a=download_client&clientname=${safe}&os=linux&lang=en`;
-        const linCmd = `TF=$(mktemp) && wget "${linUrl}" -O "$TF" && sudo sh "$TF"; rm -f "$TF"`;
-
+        const artifacts = Core.buildInstallerArtifacts(
+          newClientInput.value,
+          newClientInput.getAttribute("data-server-host")
+        );
         const winEl = document.getElementById("win-installer-url");
         const linEl = document.getElementById("lin-installer-cmd");
         const winCopy = document.getElementById("win-copy-btn");
         const linCopy = document.getElementById("lin-copy-btn");
-        if (winEl) winEl.textContent = winUrl;
-        if (linEl) linEl.textContent = linCmd;
-        if (winCopy) winCopy.setAttribute("data-copy", winUrl);
-        if (linCopy) linCopy.setAttribute("data-copy", linCmd);
+        if (winEl) winEl.textContent = artifacts.winUrl;
+        if (linEl) linEl.textContent = artifacts.linCmd;
+        if (winCopy) winCopy.setAttribute("data-copy", artifacts.winUrl);
+        if (linCopy) linCopy.setAttribute("data-copy", artifacts.linCmd);
       };
       newClientInput.addEventListener("input", updateInstallers);
       updateInstallers();

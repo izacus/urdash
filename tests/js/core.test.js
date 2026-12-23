@@ -1,0 +1,119 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Core = require("../../static/js/core.js");
+
+test("normalizeTheme & nextTheme handle valid, invalid, and nullish values", () => {
+  assert.equal(Core.normalizeTheme("dark"), "dark");
+  assert.equal(Core.normalizeTheme("light"), "light");
+  assert.equal(Core.normalizeTheme("auto"), "auto");
+  assert.equal(Core.normalizeTheme("sepia"), "auto");
+  assert.equal(Core.normalizeTheme(null), "auto");
+  assert.equal(Core.normalizeTheme(undefined), "auto");
+  assert.equal(Core.normalizeTheme("<script>"), "auto");
+
+  assert.equal(Core.nextTheme("auto"), "dark");
+  assert.equal(Core.nextTheme("dark"), "light");
+  assert.equal(Core.nextTheme("light"), "auto");
+  assert.equal(Core.nextTheme("corrupt"), "dark");
+  assert.equal(Core.formatThemeLabel("dark"), "Dark");
+  assert.equal(Core.formatThemeLabel("invalid"), "Auto");
+});
+
+test("isSafeInternalUrl blocks open redirects, javascript:, protocol-relative, and control chars", () => {
+  assert.equal(Core.isSafeInternalUrl("/"), true);
+  assert.equal(Core.isSafeInternalUrl("/clients/1?tab=backups"), true);
+
+  assert.equal(Core.isSafeInternalUrl(""), false);
+  assert.equal(Core.isSafeInternalUrl(null), false);
+  assert.equal(Core.isSafeInternalUrl("https://evil.example/"), false);
+  assert.equal(Core.isSafeInternalUrl("javascript:alert(1)"), false);
+  assert.equal(Core.isSafeInternalUrl("//evil.example/phish"), false);
+  assert.equal(Core.isSafeInternalUrl("/\\evil.example"), false);
+  assert.equal(Core.isSafeInternalUrl("/clients/1\r\nSet-Cookie: x=1"), false);
+  assert.equal(Core.isSafeInternalUrl("/clients/\x001"), false);
+});
+
+test("filterCommands filters safely and drops unsafe URLs", () => {
+  const cmds = [
+    { label: "Dashboard", hint: "Overview", url: "/" },
+    { label: "Client: DietPi", hint: "Linux servers", url: "/clients/3" },
+    { label: "Evil", hint: "Linux", url: "javascript:alert(1)" },
+    { label: "Redirect", hint: "Linux", url: "//evil.com" },
+  ];
+
+  assert.equal(Core.filterCommands(cmds, "").length, 2);
+  const linux = Core.filterCommands(cmds, "  LINUX  ");
+  assert.equal(linux.length, 1);
+  assert.equal(linux[0].url, "/clients/3");
+  assert.deepEqual(Core.filterCommands(cmds, "nonexistent"), []);
+  assert.deepEqual(Core.filterCommands(null, "a"), []);
+});
+
+test("stepCommandIndex wraps cleanly forward, backward, and on empty lists", () => {
+  assert.equal(Core.stepCommandIndex(0, 1, 3), 1);
+  assert.equal(Core.stepCommandIndex(2, 1, 3), 0);
+  assert.equal(Core.stepCommandIndex(0, -1, 3), 2);
+  assert.equal(Core.stepCommandIndex(0, 1, 0), 0);
+  assert.equal(Core.stepCommandIndex(0, -1, 0), 0);
+  assert.equal(Core.stepCommandIndex(NaN, 1, 4), 1);
+});
+
+test("buildLogInspectorPaths validates numeric IDs and normalizes levels", () => {
+  assert.deepEqual(Core.buildLogInspectorPaths("101", "error"), {
+    apiUrl: "/logs/inspector?log=101&level=error",
+    pageUrl: "/logs?log=101&level=error",
+    level: "error",
+  });
+  assert.deepEqual(Core.buildLogInspectorPaths(102, "BOGUS"), {
+    apiUrl: "/logs/inspector?log=102&level=all",
+    pageUrl: "/logs?log=102&level=all",
+    level: "all",
+  });
+  // Reject non-numeric / injection attempts
+  assert.equal(Core.buildLogInspectorPaths("101&admin=1", "all"), null);
+  assert.equal(Core.buildLogInspectorPaths("../etc/passwd", "all"), null);
+  assert.equal(Core.buildLogInspectorPaths("", "all"), null);
+  assert.equal(Core.buildLogInspectorPaths(null, "all"), null);
+});
+
+test("buildInstallerArtifacts encodes client names and prevents shell injection", () => {
+  const def = Core.buildInstallerArtifacts("   ", "backup.virag.si");
+  assert.equal(def.name, "workstation-01");
+  assert.match(def.winUrl, /^https:\/\/backup\.virag\.si\/x\?a=download_client&clientname=workstation-01&os=windows/);
+
+  // Attempt shell injection via client name and host
+  const hostile = Core.buildInstallerArtifacts("pc'$(rm -rf /)`id`", "https://backup.virag.si/foo;rm -rf /");
+  assert.equal(hostile.host, "backup.virag.si");
+  // Single quotes in POSIX sh command prevent $(...) and backtick expansion
+  assert.match(hostile.linCmd, /wget 'https:\/\/backup\.virag\.si\/x\?a=download_client&clientname=/);
+  assert.ok(!hostile.winUrl.includes(" "));
+  assert.ok(!hostile.winUrl.includes("$("));
+  assert.ok(!hostile.linCmd.includes(";rm"));
+});
+
+test("shouldNavigateRowClick respects interactive children, text selection, and URL safety", () => {
+  assert.equal(
+    Core.shouldNavigateRowClick({ hasInteractiveAncestor: false, selectedText: "", href: "/clients/1" }),
+    true
+  );
+  assert.equal(
+    Core.shouldNavigateRowClick({ hasInteractiveAncestor: true, selectedText: "", href: "/clients/1" }),
+    false
+  );
+  assert.equal(
+    Core.shouldNavigateRowClick({ hasInteractiveAncestor: false, selectedText: "Charon", href: "/clients/1" }),
+    false
+  );
+  assert.equal(
+    Core.shouldNavigateRowClick({ hasInteractiveAncestor: false, selectedText: "", href: "javascript:alert(1)" }),
+    false
+  );
+});
+
+test("matchTableRows handles case-insensitive search, trimming, and empty queries", () => {
+  const rows = ["Charon Windows 79.92 GiB", "DietPi Linux servers 3.68 GiB"];
+  assert.deepEqual(Core.matchTableRows(rows, ""), [true, true]);
+  assert.deepEqual(Core.matchTableRows(rows, "  dietpi "), [false, true]);
+  assert.deepEqual(Core.matchTableRows(rows, "missing"), [false, false]);
+  assert.deepEqual(Core.matchTableRows(null, "a"), []);
+});

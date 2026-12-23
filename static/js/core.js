@@ -1,0 +1,121 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.UrUICore = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const VALID_THEMES = ["auto", "dark", "light"];
+  const VALID_LOG_LEVELS = ["all", "warn", "error"];
+
+  function normalizeTheme(raw) {
+    return VALID_THEMES.includes(raw) ? raw : "auto";
+  }
+
+  function nextTheme(current) {
+    const safe = normalizeTheme(current);
+    return VALID_THEMES[(VALID_THEMES.indexOf(safe) + 1) % VALID_THEMES.length];
+  }
+
+  function formatThemeLabel(mode) {
+    const safe = normalizeTheme(mode);
+    return safe[0].toUpperCase() + safe.slice(1);
+  }
+
+  function isSafeInternalUrl(url) {
+    if (typeof url !== "string" || url.length === 0) return false;
+    if (!url.startsWith("/")) return false;
+    // Block protocol-relative URLs (//evil.com), backslash tricks (/\evil.com), and control chars
+    if (url.startsWith("//") || url.startsWith("/\\")) return false;
+    if (/[\u0000-\u001f\u007f]/.test(url)) return false;
+    return true;
+  }
+
+  function filterCommands(commands, query) {
+    if (!Array.isArray(commands)) return [];
+    const q = String(query || "").trim().toLowerCase();
+    return commands.filter((c) => {
+      if (!c || !isSafeInternalUrl(c.url)) return false;
+      if (!q) return true;
+      const label = String(c.label || "").toLowerCase();
+      const hint = String(c.hint || "").toLowerCase();
+      return label.includes(q) || hint.includes(q);
+    });
+  }
+
+  function stepCommandIndex(currentIndex, delta, length) {
+    if (!Number.isInteger(length) || length <= 0) return 0;
+    const base = Number.isInteger(currentIndex) ? currentIndex : 0;
+    return ((base + delta) % length + length) % length;
+  }
+
+  function normalizeLogLevel(raw) {
+    const v = String(raw || "").trim().toLowerCase();
+    return VALID_LOG_LEVELS.includes(v) ? v : "all";
+  }
+
+  function buildLogInspectorPaths(logId, level) {
+    const idStr = String(logId == null ? "" : logId).trim();
+    if (!/^\d+$/.test(idStr)) return null;
+    const safeLevel = normalizeLogLevel(level);
+    const qs = `log=${encodeURIComponent(idStr)}&level=${encodeURIComponent(safeLevel)}`;
+    return {
+      apiUrl: `/logs/inspector?${qs}`,
+      pageUrl: `/logs?${qs}`,
+      level: safeLevel,
+    };
+  }
+
+  function sanitizeHost(rawHost) {
+    const cleaned = String(rawHost || "")
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .split("/")[0]
+      .replace(/[^A-Za-z0-9.\-:\[\]]/g, "");
+    return cleaned || "backup.virag.si";
+  }
+
+  function buildInstallerArtifacts(rawClientName, rawServerHost) {
+    const name = String(rawClientName == null ? "" : rawClientName).trim() || "workstation-01";
+    const safeName = encodeURIComponent(name);
+    const host = sanitizeHost(rawServerHost);
+    const winUrl = `https://${host}/x?a=download_client&clientname=${safeName}&os=windows&lang=en`;
+    const linUrl = `https://${host}/x?a=download_client&clientname=${safeName}&os=linux&lang=en`;
+    // Single-quote the URL in POSIX sh so $, `, ", etc. can never be expanded
+    const shSafeUrl = linUrl.replace(/'/g, "'\\''");
+    const linCmd = `TF=$(mktemp) && wget '${shSafeUrl}' -O "$TF" && sudo sh "$TF"; rm -f "$TF"`;
+    return { name, host, winUrl, linUrl, linCmd };
+  }
+
+  function shouldNavigateRowClick(opts) {
+    if (!opts) return false;
+    if (opts.hasInteractiveAncestor) return false;
+    if (typeof opts.selectedText === "string" && opts.selectedText.length > 0) return false;
+    return isSafeInternalUrl(opts.href);
+  }
+
+  function matchTableRows(rowTexts, query) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!Array.isArray(rowTexts)) return [];
+    return rowTexts.map((t) => !q || String(t || "").toLowerCase().includes(q));
+  }
+
+  return {
+    VALID_THEMES,
+    VALID_LOG_LEVELS,
+    normalizeTheme,
+    nextTheme,
+    formatThemeLabel,
+    isSafeInternalUrl,
+    filterCommands,
+    stepCommandIndex,
+    normalizeLogLevel,
+    buildLogInspectorPaths,
+    sanitizeHost,
+    buildInstallerArtifacts,
+    shouldNavigateRowClick,
+    matchTableRows,
+  };
+});
