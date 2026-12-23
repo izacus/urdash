@@ -576,7 +576,7 @@ async fn dashboard(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
     let problem_clients: Vec<&str> = store
         .clients
         .iter()
-        .filter(|c| !c.file_ok || c.recent_errors > 0)
+        .filter(|c| !c.file_ok)
         .map(|c| c.name.as_str())
         .collect();
     let failed_or_delayed_count = problem_clients.len();

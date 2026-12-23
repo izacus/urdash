@@ -46,7 +46,7 @@
   <a href="/logs" class="card kpi-card" style="display:flex">
     <div class="kpi-label">
       <span>Log Alerts (7d)</span>
-      <span class="dot {% if recent_errors_7d > 0 %}dot-warn{% else %}dot-ok{% endif %}" aria-hidden="true"></span>
+      <span class="dot dot-muted" aria-hidden="true"></span>
     </div>
     <div class="kpi-value">{{ recent_errors_7d }} <span class="muted" style="font-size:15px">errors</span></div>
     <div class="kpi-meta" style="color:var(--accent)">Inspect recent logs →</div>
@@ -118,8 +118,8 @@
                   {% if let Some(lbl) = c.active_label %}
                     <span class="badge badge-accent">{{ lbl }}</span>
                   {% endif %}
-                  {% if c.recent_errors > 0 %}
-                    <span class="badge badge-warn">{{ c.recent_errors }} err (7d)</span>
+                  {% if !c.file_ok %}
+                    <span class="badge badge-warn">Backup failed</span>
                   {% else if !c.online %}
                     <span class="badge badge-neutral">Offline</span>
                   {% else if c.active_label.is_none() %}
