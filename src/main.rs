@@ -90,6 +90,26 @@ struct AddClientTemplate<'a> {
     groups: &'a [GroupInfo],
 }
 
+struct SettingSection {
+    name: String,
+    fields: Vec<SettingField>,
+}
+
+fn group_settings_by_category(fields: Vec<SettingField>) -> Vec<SettingSection> {
+    let mut sections: Vec<SettingSection> = Vec::new();
+    for f in fields {
+        if let Some(sec) = sections.iter_mut().find(|s| s.name == f.category) {
+            sec.fields.push(f);
+        } else {
+            sections.push(SettingSection {
+                name: f.category.clone(),
+                fields: vec![f],
+            });
+        }
+    }
+    sections
+}
+
 #[derive(Template)]
 #[template(path = "client_detail.html")]
 struct ClientDetailTemplate<'a> {
@@ -107,7 +127,7 @@ struct ClientDetailTemplate<'a> {
     breadcrumbs: Vec<Breadcrumb>,
     files: Vec<FileEntry>,
     client_storage_svg: String,
-    settings: Vec<SettingField>,
+    setting_sections: Vec<SettingSection>,
 }
 
 #[derive(Template)]
@@ -175,7 +195,7 @@ struct SettingsTemplate<'a> {
     inheritance_chain: String,
     is_scoped: bool,
     selected_group: Option<GroupInfo>,
-    settings: Vec<SettingField>,
+    setting_sections: Vec<SettingSection>,
     groups: &'a [GroupInfo],
     all_clients: &'a [Client],
 }
@@ -448,7 +468,7 @@ async fn client_detail(
     let files = store.files_for_client_path(client, &clean_path);
     let client_series = store.client_storage_series(client);
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
-    let settings = store.effective_settings_for(client);
+    let setting_sections = group_settings_by_category(store.effective_settings_for(client));
 
     HtmlTemplate(ClientDetailTemplate {
         active_nav: "clients",
@@ -465,7 +485,7 @@ async fn client_detail(
         breadcrumbs,
         files,
         client_storage_svg,
-        settings,
+        setting_sections,
     })
     .into_response()
 }
@@ -712,7 +732,7 @@ async fn settings(
         inheritance_chain,
         is_scoped,
         selected_group,
-        settings: fields,
+        setting_sections: group_settings_by_category(fields),
         groups: &store.groups,
         all_clients: &store.clients,
     })

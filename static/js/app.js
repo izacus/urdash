@@ -349,6 +349,12 @@
           row.style.display = matches[idx] ? "" : "none";
           if (matches[idx]) visible++;
         });
+        container.querySelectorAll(".setting-section").forEach((sec) => {
+          const anyVisible = Array.from(sec.querySelectorAll(".setting-row")).some(
+            (r) => r.style.display !== "none"
+          );
+          sec.style.display = anyVisible ? "" : "none";
+        });
         const empty = container.querySelector(".settings-empty");
         if (empty) empty.style.display = visible === 0 ? "block" : "none";
       });

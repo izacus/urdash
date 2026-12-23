@@ -634,6 +634,21 @@ table.data-table tbody tr.clickable-row { cursor: pointer; }
 .log-row.lvl-Error { background: color-mix(in oklab, var(--err) 9%, transparent); }
 .log-row.lvl-Warning { background: color-mix(in oklab, var(--warn) 8%, transparent); }
 
+.setting-section-header {
+  padding: 8px 16px;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  background: color-mix(in oklab, var(--bg-subtle) 72%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+.setting-section + .setting-section .setting-section-header {
+  border-top: 1px solid var(--border);
+}
+
 .setting-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);

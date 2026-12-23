@@ -48,45 +48,49 @@
       {% endif %}
     </div>
 
-    {% for f in settings %}
-    <div
-      class="setting-row"
-      data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
-      data-scope-name="{{ scope_name }}"
-      data-inherited-label="{{ f.inherited_label }}"
-      data-inherited-value="{{ f.inherited_value }}"
-    >
-      <div>
-        <label for="set-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span>{{ f.label }}</span>
-          <span class="badge badge-neutral">{{ f.category }}</span>
-          {% if is_scoped %}
-            <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
-          {% endif %}
-        </label>
-        <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
-        {% if is_scoped %}
-        <div style="margin-top:8px">
-          <button
-            type="button"
-            class="btn btn-sm"
-            data-override-toggle
-            aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
-          >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
-        </div>
-        {% endif %}
-      </div>
-      <div>
-        {% if f.kind == "list" %}
-          <textarea id="set-{{ f.key }}" class="textarea" {% if is_scoped && !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
-        {% else if f.kind == "bool" %}
-          <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-            <input id="set-{{ f.key }}" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if is_scoped && !f.is_overridden %}disabled{% endif %} /> Enabled
+    {% for sec in setting_sections %}
+    <div class="setting-section">
+      <div class="setting-section-header">{{ sec.name }}</div>
+      {% for f in sec.fields %}
+      <div
+        class="setting-row"
+        data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
+        data-scope-name="{{ scope_name }}"
+        data-inherited-label="{{ f.inherited_label }}"
+        data-inherited-value="{{ f.inherited_value }}"
+      >
+        <div>
+          <label for="set-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>{{ f.label }}</span>
+            {% if is_scoped %}
+              <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
+            {% endif %}
           </label>
-        {% else %}
-          <input id="set-{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if is_scoped && !f.is_overridden %}disabled{% endif %} />
-        {% endif %}
+          <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+          {% if is_scoped %}
+          <div style="margin-top:8px">
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-override-toggle
+              aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
+            >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
+          </div>
+          {% endif %}
+        </div>
+        <div>
+          {% if f.kind == "list" %}
+            <textarea id="set-{{ f.key }}" class="textarea" {% if is_scoped && !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
+          {% else if f.kind == "bool" %}
+            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+              <input id="set-{{ f.key }}" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if is_scoped && !f.is_overridden %}disabled{% endif %} /> Enabled
+            </label>
+          {% else %}
+            <input id="set-{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if is_scoped && !f.is_overridden %}disabled{% endif %} />
+          {% endif %}
+        </div>
       </div>
+      {% endfor %}
     </div>
     {% endfor %}
 
