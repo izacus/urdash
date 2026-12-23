@@ -8,6 +8,11 @@
   function applyTheme(mode) {
     const safe = Core.normalizeTheme(mode);
     root.setAttribute("data-theme", safe);
+    root.style.colorScheme = safe === "light" ? "only light" : (safe === "dark" ? "dark" : "light dark");
+    const meta = document.getElementById("urui-color-scheme");
+    if (meta) {
+      meta.setAttribute("content", safe === "light" ? "only light" : (safe === "dark" ? "dark" : "light dark"));
+    }
     localStorage.setItem("urui-theme", safe);
     const label = document.getElementById("theme-label");
     if (label) label.textContent = Core.formatThemeLabel(safe);

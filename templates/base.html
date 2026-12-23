@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta id="urui-color-scheme" name="color-scheme" content="light dark" />
   <title>{% block title %}UrUI{% endblock %} · UrBackup</title>
   <script>
     (function(){
       var t = localStorage.getItem("urui-theme");
       if (t !== "dark" && t !== "light" && t !== "auto") t = "auto";
       document.documentElement.setAttribute("data-theme", t);
+      var meta = document.getElementById("urui-color-scheme");
+      if (meta) meta.setAttribute("content", t === "light" ? "only light" : (t === "dark" ? "dark" : "light dark"));
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/vantage.css?v=3" />
-  <script src="/static/js/core.js?v=3" defer></script>
-  <script src="/static/js/app.js?v=3" defer></script>
+  <link rel="stylesheet" href="/static/css/vantage.css?v=4" />
+  <script src="/static/js/core.js?v=4" defer></script>
+  <script src="/static/js/app.js?v=4" defer></script>
 </head>
 <body>
   <div id="urui-progress-bar" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
