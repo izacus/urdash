@@ -138,6 +138,18 @@
     return clean ? `${base}&path=${encodeURIComponent(clean)}` : base;
   }
 
+  function summarizeBulkSelection(checkedCount, totalVisible) {
+    const count = Number.isInteger(checkedCount) && checkedCount > 0 ? checkedCount : 0;
+    const total = Number.isInteger(totalVisible) && totalVisible > 0 ? totalVisible : 0;
+    return {
+      count,
+      hasSelection: count > 0,
+      allSelected: total > 0 && count === total,
+      indeterminate: count > 0 && count < total,
+      label: `${count} selected`,
+    };
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -155,5 +167,6 @@
     matchTableRows,
     computeOverrideToggle,
     buildSnapshotSwitchUrl,
+    summarizeBulkSelection,
   };
 });

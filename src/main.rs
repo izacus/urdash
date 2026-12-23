@@ -7,8 +7,8 @@ mod session;
 mod tls;
 
 use api::{
-    create_client_with_options, ClientOptions, RestoreTarget, ServerApiVersion, SettingsScope,
-    UrBackupApi,
+    create_client_with_options, BackupTriggerKind, ClientOptions, RestoreTarget, ServerApiVersion,
+    SettingsScope, UrBackupApi,
 };
 use askama::Template;
 use axum::{
@@ -134,6 +134,7 @@ struct ClientsTemplate<'a> {
     overview: &'a ServerOverview,
     clients_count: usize,
     active_jobs_count: usize,
+    bulk_banner: String,
     clients: &'a [Client],
 }
 
@@ -280,6 +281,14 @@ struct ErrorTemplate<'a> {
     status_code: u16,
     heading: &'static str,
     message: String,
+}
+
+#[derive(Deserialize)]
+struct ClientsQuery {
+    bulk: Option<String>,
+    count: Option<usize>,
+    skipped: Option<usize>,
+    btype: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -475,15 +484,127 @@ async fn dashboard(State(state): State<Arc<AppState>>) -> Response {
     .into_response()
 }
 
-async fn clients(State(state): State<Arc<AppState>>) -> Response {
+async fn clients(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<ClientsQuery>,
+) -> Response {
     let store = &state.mock;
+    let label = match q.btype.as_deref() {
+        Some("incr_file") => "Incremental file backup",
+        Some("full_file") => "Full file backup",
+        Some("incr_image") => "Incremental image backup",
+        Some("full_image") => "Full image backup",
+        _ => "Backup",
+    };
+    let count = q.count.unwrap_or(0);
+    let skipped = q.skipped.unwrap_or(0);
+    let skipped_note = if skipped > 0 {
+        format!(" ({skipped} offline/busy skipped)")
+    } else {
+        String::new()
+    };
+    let bulk_banner = match q.bulk.as_deref() {
+        Some("ok") => format!("{label} triggered for {count} client(s){skipped_note}."),
+        Some("mock") => format!(
+            "Mock mode: {label} simulated for {count} client(s){skipped_note}. Set URBACKUP_URL to trigger on a live server."
+        ),
+        Some("auth") => "Sign in at /login first to trigger backups on the live UrBackup server.".into(),
+        Some("err") => "One or more backup triggers failed on the UrBackup server.".into(),
+        _ => String::new(),
+    };
+
     HtmlTemplate(ClientsTemplate {
         active_nav: "clients",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
+        bulk_banner,
         clients: &store.clients,
     })
+    .into_response()
+}
+
+async fn clients_bulk_backup_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let mut client_ids: Vec<u64> = Vec::new();
+    let mut backup_type = String::new();
+
+    for pair in body.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        let k = parts.next().unwrap_or("");
+        let v = parts.next().unwrap_or("");
+        if k == "client_ids" {
+            if let Ok(cid) = v.parse::<u64>() {
+                if !client_ids.contains(&cid) {
+                    client_ids.push(cid);
+                }
+            }
+        } else if k == "backup_type" {
+            backup_type = v.to_string();
+        }
+    }
+
+    let kind = match backup_type.as_str() {
+        "incr_file" => BackupTriggerKind::IncrFile,
+        "full_file" => BackupTriggerKind::FullFile,
+        "incr_image" => BackupTriggerKind::IncrImage,
+        "full_image" => BackupTriggerKind::FullImage,
+        _ => return (StatusCode::BAD_REQUEST, "Invalid backup_type").into_response(),
+    };
+
+    if client_ids.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Select at least one client").into_response();
+    }
+
+    let store = &state.mock;
+    let mut eligible: Vec<u64> = Vec::new();
+    let mut skipped: usize = 0;
+    for cid in &client_ids {
+        match store.client_by_id(*cid) {
+            Some(c) if c.online && c.active_progress.is_none() => eligible.push(*cid),
+            Some(_) => skipped += 1,
+            None => {}
+        }
+    }
+
+    let Some(api) = &state.api else {
+        return Redirect::to(&format!(
+            "/clients?bulk=mock&btype={backup_type}&count={}&skipped={skipped}",
+            eligible.len()
+        ))
+        .into_response();
+    };
+
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to("/clients?bulk=auth").into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        return Redirect::to("/clients?bulk=auth").into_response();
+    };
+
+    let secure = is_request_https(&headers, state.server_tls);
+    let mut started = 0usize;
+    let mut had_err = false;
+    for cid in eligible {
+        match api.start_backup(&session.ses, cid, kind).await {
+            Ok(()) => started += 1,
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                return res;
+            }
+            Err(_) => had_err = true,
+        }
+    }
+    let status = if had_err { "err" } else { "ok" };
+    Redirect::to(&format!(
+        "/clients?bulk={status}&btype={backup_type}&count={started}&skipped={skipped}"
+    ))
     .into_response()
 }
 
@@ -1235,6 +1356,7 @@ fn build_app(state: Arc<AppState>) -> Router {
         .route("/login", get(login_get).post(login_post))
         .route("/logout", post(logout_post))
         .route("/clients", get(clients))
+        .route("/clients/bulk-backup", post(clients_bulk_backup_post))
         .route("/clients/add", get(add_client))
         .route("/clients/{id}", get(client_detail))
         .route("/clients/{id}/restore", post(client_restore_post))
@@ -1620,6 +1742,61 @@ mod tests {
         let (s_idor_get, _, _) =
             get_page("/clients/1/download?backup=50&path=dietpi_boot&zip=1").await;
         assert_eq!(s_idor_get, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn clients_bulk_backup_supports_multi_select_all_types_and_skips_offline() {
+        // Dashboard no longer has "Run fleet incremental"
+        let (_, _, dash) = get_page("/").await;
+        assert!(!dash.contains("Run fleet incremental"));
+
+        // Clients page has select-all and all 4 backup type controls
+        let (st, _, clients_html) = get_page("/clients").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(clients_html.contains("id=\"select-all-clients\""));
+        assert!(clients_html.contains("value=\"incr_file\""));
+        assert!(clients_html.contains("value=\"full_file\""));
+        assert!(clients_html.contains("value=\"incr_image\""));
+        assert!(clients_html.contains("value=\"full_image\""));
+
+        let post_bulk = |body: &str| {
+            let body = body.to_string();
+            async move {
+                let app = build_app(Arc::new(AppState::mock_only()));
+                let res = app
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri("/clients/bulk-backup")
+                            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let loc = res
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                (status, loc)
+            }
+        };
+
+        // DietPi (3, online) + Naiad (4, online) + Tartarus (2, offline) + Charon (1, busy)
+        let (s1, loc1) = post_bulk("backup_type=full_file&client_ids=3&client_ids=4&client_ids=2&client_ids=1").await;
+        assert_eq!(s1, StatusCode::SEE_OTHER);
+        assert!(loc1.contains("btype=full_file&count=2&skipped=2"));
+
+        // Empty selection rejected with 400
+        let (s_empty, _) = post_bulk("backup_type=incr_file").await;
+        assert_eq!(s_empty, StatusCode::BAD_REQUEST);
+
+        // Invalid backup_type rejected with 400
+        let (s_bad, _) = post_bulk("backup_type=bogus&client_ids=3").await;
+        assert_eq!(s_bad, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

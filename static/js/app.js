@@ -425,6 +425,53 @@
       });
     });
 
+    // Multi-select clients bulk backup toolbar on /clients
+    const selectAllClients = document.getElementById("select-all-clients");
+    const bulkCountEl = document.getElementById("bulk-selected-count");
+    if (selectAllClients && bulkCountEl) {
+      const updateBulkToolbar = () => {
+        const allBoxes = Array.from(document.querySelectorAll("[data-client-checkbox]"));
+        const visibleBoxes = allBoxes.filter((cb) => {
+          const tr = cb.closest("tr");
+          return !tr || tr.style.display !== "none";
+        });
+        const checkedCount = allBoxes.filter((cb) => cb.checked).length;
+        const visibleChecked = visibleBoxes.filter((cb) => cb.checked).length;
+        const summary = Core.summarizeBulkSelection(checkedCount, visibleBoxes.length);
+
+        bulkCountEl.textContent = summary.label;
+        bulkCountEl.className = summary.hasSelection ? "badge badge-accent mono" : "badge badge-neutral mono";
+        selectAllClients.checked = visibleBoxes.length > 0 && visibleChecked === visibleBoxes.length;
+        selectAllClients.indeterminate = visibleChecked > 0 && visibleChecked < visibleBoxes.length;
+
+        document.querySelectorAll("[data-bulk-action]").forEach((btn) => {
+          btn.disabled = !summary.hasSelection;
+        });
+      };
+
+      selectAllClients.addEventListener("change", () => {
+        const checked = selectAllClients.checked;
+        document.querySelectorAll("[data-client-checkbox]").forEach((cb) => {
+          const tr = cb.closest("tr");
+          if (!tr || tr.style.display !== "none") {
+            cb.checked = checked;
+          }
+        });
+        updateBulkToolbar();
+      });
+
+      document.querySelectorAll("[data-client-checkbox]").forEach((cb) => {
+        cb.addEventListener("change", updateBulkToolbar);
+      });
+
+      const filterInput = document.querySelector('[data-filter-table="clients-table"]');
+      if (filterInput) {
+        filterInput.addEventListener("input", updateBulkToolbar);
+      }
+
+      updateBulkToolbar();
+    }
+
     const newClientInput = document.getElementById("new-client-name");
     if (newClientInput) {
       const updateInstallers = () => {

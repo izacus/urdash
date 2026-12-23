@@ -156,3 +156,27 @@ test("buildSnapshotSwitchUrl preserves folder path and blocks traversal/invalid 
   assert.equal(Core.buildSnapshotSwitchUrl("bad", 50, "etc"), null);
   assert.equal(Core.buildSnapshotSwitchUrl(3, "50&evil=1", "etc"), null);
 });
+
+test("summarizeBulkSelection tracks none, partial, and all-selected states", () => {
+  assert.deepEqual(Core.summarizeBulkSelection(0, 4), {
+    count: 0,
+    hasSelection: false,
+    allSelected: false,
+    indeterminate: false,
+    label: "0 selected",
+  });
+  assert.deepEqual(Core.summarizeBulkSelection(2, 4), {
+    count: 2,
+    hasSelection: true,
+    allSelected: false,
+    indeterminate: true,
+    label: "2 selected",
+  });
+  assert.deepEqual(Core.summarizeBulkSelection(4, 4), {
+    count: 4,
+    hasSelection: true,
+    allSelected: true,
+    indeterminate: false,
+    label: "4 selected",
+  });
+});
