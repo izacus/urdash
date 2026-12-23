@@ -136,6 +136,19 @@
     }
   });
 
+  function localizeDates(scope) {
+    const rootEl = scope || document;
+    const browserLocale = (typeof navigator !== "undefined" && navigator.language) || "de-DE";
+    rootEl.querySelectorAll("[data-ts]").forEach((el) => {
+      const raw = el.getAttribute("data-ts");
+      if (!raw) return;
+      const formatted = Core.formatLocaleDateTime(raw, browserLocale);
+      if (formatted && formatted !== raw) {
+        el.textContent = formatted;
+      }
+    });
+  }
+
   async function loadLogInspector(logId, level) {
     const paths = Core.buildLogInspectorPaths(logId, level);
     const target = document.getElementById("log-inspector");
@@ -148,6 +161,7 @@
       const fresh = doc.getElementById("log-inspector");
       if (!fresh) return;
       target.replaceWith(fresh);
+      localizeDates(fresh);
 
       document.querySelectorAll("tr[data-log-row]").forEach((tr) => {
         const rowId = tr.getAttribute("data-log-row") || "";
@@ -308,6 +322,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     applyTheme(localStorage.getItem("urui-theme") || "auto");
+    localizeDates(document);
 
     if (localStorage.getItem("urui-sidebar") === "collapsed") {
       const shell = document.getElementById("app-shell");
@@ -521,6 +536,7 @@
             const current = document.getElementById(regionId);
             if (fresh && current) {
               current.replaceWith(fresh);
+              localizeDates(fresh);
               // Re-apply any active table search filters after live swap
               document.querySelectorAll("[data-filter-table]").forEach((inp) => {
                 if (inp.value) inp.dispatchEvent(new Event("input"));

@@ -94,7 +94,7 @@
               {% else %}
                 <span class="badge badge-neutral">Offline</span>
               {% endif %}
-              <div class="mono faint" style="font-size:11.5px;margin-top:3px">{{ c.last_seen }}</div>
+              <div class="mono faint" style="font-size:11.5px;margin-top:3px" data-ts="{{ c.last_seen }}">{{ c.last_seen }}</div>
             </td>
             <td class="nowrap">
               <div style="display:flex;gap:5px;flex-wrap:wrap">
@@ -107,7 +107,7 @@
                   <span class="badge badge-ok">Ok</span>
                 {% endif %}
               </div>
-              <div class="mono muted" style="font-size:11.5px;margin-top:3px">{{ c.last_file_backup }}</div>
+              <div class="mono muted" style="font-size:11.5px;margin-top:3px" data-ts="{{ c.last_file_backup }}">{{ c.last_file_backup }}</div>
             </td>
             {% if !overview.image_backups_disabled %}
             <td class="nowrap">

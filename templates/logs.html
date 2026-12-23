@@ -20,7 +20,7 @@
         {% for l in logs %}
         <tr class="clickable-row {% if selected_log.id == l.id %}row-selected{% endif %}" data-log-row="{{ l.id }}">
           <td class="nowrap"><a href="/clients/{{ l.client_id }}" class="cell-link">{{ l.client_name }}</a></td>
-          <td class="mono muted nowrap">{{ l.backup_time }}</td>
+          <td class="mono muted nowrap" data-ts="{{ l.backup_time }}">{{ l.backup_time }}</td>
           <td>{{ l.action }}</td>
           <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
           <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>

@@ -191,3 +191,17 @@ test("parsePollIntervalMs and shouldPollNow guard live polling safely", () => {
   assert.equal(Core.shouldPollNow("hidden", false), false);
   assert.equal(Core.shouldPollNow("visible", true), false);
 });
+
+test("formatLocaleDateTime formats European fallback and browser locales cleanly", () => {
+  const eu = Core.formatLocaleDateTime("23.12.2026 15:19", "de-DE", "UTC");
+  assert.match(eu, /23\.12\.2026.*15:19/);
+
+  const legacy = Core.formatLocaleDateTime("22/12/26 19:29", "de-DE", "UTC");
+  assert.match(legacy, /22\.12\.2026.*19:29/);
+
+  const us = Core.formatLocaleDateTime("23.12.2026 15:19", "en-US", "UTC");
+  assert.match(us, /12\/23\/2026/);
+
+  assert.equal(Core.formatLocaleDateTime("Never", "de-DE", "UTC"), "Never");
+  assert.equal(Core.formatLocaleDateTime("—", "de-DE", "UTC"), "—");
+});

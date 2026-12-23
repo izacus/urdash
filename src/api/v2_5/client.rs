@@ -96,7 +96,7 @@ fn fmt_unix(ts: Option<i64>) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
-    format!("{d:02}/{m:02}/{:02} {hour:02}:{min:02}", year % 100)
+    format!("{d:02}.{m:02}.{year:04} {hour:02}:{min:02}")
 }
 
 #[async_trait]

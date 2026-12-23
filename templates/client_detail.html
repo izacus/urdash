@@ -10,7 +10,7 @@
       <h1 class="page-title">{{ client.name }}</h1>
       <span class="badge badge-neutral">{{ client.group }}</span>
     </div>
-    <p class="page-subtitle mono" style="margin-top:4px">{{ client.os_version }} · v{{ client.client_version }} · {{ client.ip }} · Last seen {{ client.last_seen }}</p>
+    <p class="page-subtitle mono" style="margin-top:4px">{{ client.os_version }} · v{{ client.client_version }} · {{ client.ip }} · Last seen <span data-ts="{{ client.last_seen }}">{{ client.last_seen }}</span></p>
   </div>
   <div class="page-actions">
     {% if client_active_job.is_some() %}
@@ -68,7 +68,7 @@
       <div class="kpi-value" style="font-size:18px">
         {% if client.recent_errors > 0 %}Attention · {{ client.recent_errors }} err (7d){% else %}Healthy{% endif %}
       </div>
-      <div class="kpi-meta mono">Last: {{ client.last_file_backup }} · {{ last_backup_size }}</div>
+      <div class="kpi-meta mono">Last: <span data-ts="{{ client.last_file_backup }}">{{ client.last_file_backup }}</span> · {{ last_backup_size }}</div>
     </div>
     <div class="card kpi-card">
       <div class="kpi-label"><span>Storage Footprint</span><span class="mono">{{ client.storage_pct }}% of fleet</span></div>
@@ -94,7 +94,7 @@
           <tbody>
             {% for s in client_snapshots %}
             <tr>
-              <td class="mono nowrap">{{ s.backup_time }}</td>
+              <td class="mono nowrap" data-ts="{{ s.backup_time }}">{{ s.backup_time }}</td>
               <td>{% if s.incremental %}<span class="badge badge-neutral">Incremental</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
               <td class="mono nowrap" style="text-align:right">{{ s.size_human }}</td>
               <td style="text-align:right"><a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}" class="btn btn-sm">Browse</a></td>
@@ -116,7 +116,7 @@
           <tbody>
             {% for l in client_logs %}
             <tr class="clickable-row" data-href="/logs?log={{ l.id }}">
-              <td class="mono nowrap"><a href="/logs?log={{ l.id }}" class="cell-link">{{ l.backup_time }}</a></td>
+              <td class="mono nowrap"><a href="/logs?log={{ l.id }}" class="cell-link" data-ts="{{ l.backup_time }}">{{ l.backup_time }}</a></td>
               <td>{{ l.action }}</td>
               <td class="nowrap" style="text-align:right">
                 {% if l.errors > 0 %}<span class="badge badge-err mono">{{ l.errors }} err</span>{% endif %}
@@ -206,7 +206,7 @@
                 {% endif %}
               </td>
               <td class="mono muted nowrap" style="text-align:right">{{ f.size_human }}</td>
-              <td class="mono muted nowrap" style="font-size:12px">{{ f.modified }}</td>
+              <td class="mono muted nowrap" style="font-size:12px" data-ts="{{ f.modified }}">{{ f.modified }}</td>
               <td class="nowrap" style="text-align:right">
                 {% if f.is_dir %}
                   <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}" class="btn btn-sm">Open</a>
@@ -245,7 +245,7 @@
               {% for s in client_snapshots %}
               <tr {% if selected_backup_id == s.id %}class="row-selected"{% endif %}>
                 <td class="nowrap">
-                  <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}{% if !current_encoded_path.is_empty() %}&amp;path={{ current_encoded_path }}{% endif %}" class="cell-link mono">{{ s.backup_time }}</a>
+                  <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}{% if !current_encoded_path.is_empty() %}&amp;path={{ current_encoded_path }}{% endif %}" class="cell-link mono" data-ts="{{ s.backup_time }}">{{ s.backup_time }}</a>
                   <div class="faint mono" style="font-size:11px">ID #{{ s.id }}{% if s.archived %} · Archived{% endif %}</div>
                 </td>
                 <td>{% if s.incremental %}<span class="badge badge-neutral">Incr</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
@@ -315,7 +315,7 @@
               {% if a.id == 57 %}<a href="/logs?log=101&amp;level=error" class="badge badge-err" style="margin-left:6px">Inspect Log →</a>{% endif %}
             </td>
             <td class="muted">{{ a.details }}</td>
-            <td class="mono nowrap">{{ a.started_at }}</td>
+            <td class="mono nowrap" data-ts="{{ a.started_at }}">{{ a.started_at }}</td>
             <td class="mono nowrap">{{ a.duration }}</td>
             <td class="mono nowrap" style="text-align:right">
               {% if a.is_deletion %}<span class="badge badge-ok">{{ a.storage_delta }}</span>{% else %}{{ a.storage_delta }}{% endif %}
@@ -336,7 +336,7 @@
         <tbody>
           {% for l in client_logs %}
           <tr>
-            <td class="mono nowrap">{{ l.backup_time }}</td>
+            <td class="mono nowrap" data-ts="{{ l.backup_time }}">{{ l.backup_time }}</td>
             <td>{{ l.action }}</td>
             <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
             <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>

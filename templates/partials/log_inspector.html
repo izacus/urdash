@@ -1,7 +1,7 @@
 <div id="log-inspector" class="card" data-selected-log="{{ selected_log.id }}" data-active-level="{{ active_level }}">
   <div class="card-header">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <h2 class="card-title">Log Inspector · {{ selected_log.client_name }} ({{ selected_log.backup_time }})</h2>
+      <h2 class="card-title">Log Inspector · {{ selected_log.client_name }} (<span data-ts="{{ selected_log.backup_time }}">{{ selected_log.backup_time }}</span>)</h2>
       {% if selected_log.client_id > 0 %}
       <a href="/clients/{{ selected_log.client_id }}" class="muted" style="font-size:12px">← {{ selected_log.client_name }}</a>
       {% endif %}
@@ -20,7 +20,7 @@
       {% for line in log_lines %}
       <div class="log-row lvl-{{ line.level }}">
         <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center;font-size:10.5px">{{ line.level }}</span>
-        <span class="faint nowrap log-time">{{ line.time }}</span>
+        <span class="faint nowrap log-time" data-ts="{{ line.time }}">{{ line.time }}</span>
         <span style="overflow-wrap:anywhere">{{ line.message }}</span>
       </div>
       {% endfor %}

@@ -65,7 +65,7 @@
             {% if a.is_restore %}<span class="badge badge-info" style="margin-left:6px">Restore</span>{% endif %}
           </td>
           <td class="muted">{{ a.details }}</td>
-          <td class="mono muted nowrap">{{ a.started_at }}</td>
+          <td class="mono muted nowrap" data-ts="{{ a.started_at }}">{{ a.started_at }}</td>
           <td class="mono nowrap">{{ a.duration }}</td>
           <td class="mono nowrap" style="text-align:right">
             {% if a.is_deletion %}

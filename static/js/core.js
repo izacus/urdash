@@ -160,6 +160,52 @@
     return visibilityState === "visible" && !modalOpen;
   }
 
+  function parseUrBackupDate(raw) {
+    if (raw == null) return null;
+    const s = String(raw).trim();
+    if (!s || s === "Never" || s === "—") return null;
+    if (/^\d{9,13}$/.test(s)) {
+      const n = Number(s);
+      const ms = s.length <= 10 ? n * 1000 : n;
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    // Match DD.MM.YYYY HH:MM or DD/MM/YY HH:MM (European fallback formats)
+    const m = /^(\d{2})[./](\d{2})[./](\d{2,4})\s+(\d{2}):(\d{2})$/.exec(s);
+    if (m) {
+      const day = Number(m[1]);
+      const month = Number(m[2]) - 1;
+      let year = Number(m[3]);
+      if (year < 100) year += 2000;
+      const hour = Number(m[4]);
+      const min = Number(m[5]);
+      const d = new Date(Date.UTC(year, month, day, hour, min));
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    const iso = new Date(s);
+    return Number.isNaN(iso.getTime()) ? null : iso;
+  }
+
+  function formatLocaleDateTime(raw, locale, timeZone) {
+    const d = parseUrBackupDate(raw);
+    if (!d) return String(raw == null ? "" : raw);
+    const loc = locale || "de-DE";
+    try {
+      const opts = {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      };
+      if (timeZone) opts.timeZone = timeZone;
+      return new Intl.DateTimeFormat(loc, opts).format(d);
+    } catch (_) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+    }
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -180,5 +226,7 @@
     summarizeBulkSelection,
     parsePollIntervalMs,
     shouldPollNow,
+    parseUrBackupDate,
+    formatLocaleDateTime,
   };
 });

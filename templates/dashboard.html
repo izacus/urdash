@@ -128,7 +128,7 @@
                   {% endif %}
                 </div>
               </td>
-              <td class="mono muted nowrap" style="font-size:12.5px">{{ c.last_file_backup }}</td>
+              <td class="mono muted nowrap" style="font-size:12.5px" data-ts="{{ c.last_file_backup }}">{{ c.last_file_backup }}</td>
               <td class="mono nowrap" style="text-align:right">{{ c.storage_human }}</td>
             </tr>
             {% endfor %}
@@ -176,7 +176,7 @@
                 {% else %}
                   <span class="muted">{{ a.storage_delta }}</span>
                 {% endif %}
-                <div class="faint" style="font-size:11px;margin-top:2px">{{ a.started_at }}</div>
+                <div class="faint" style="font-size:11px;margin-top:2px" data-ts="{{ a.started_at }}">{{ a.started_at }}</div>
               </td>
             </tr>
             {% endfor %}
