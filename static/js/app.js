@@ -225,11 +225,19 @@
 
   function localizeDates(scope) {
     const rootEl = scope || document;
-    const browserLocale = (typeof navigator !== "undefined" && navigator.language) || "de-DE";
+    const navLocale = (typeof navigator !== "undefined" && navigator.language) || "";
+    let resolvedLocale = "";
+    let timeZone = "";
+    try {
+      const ro = new Intl.DateTimeFormat().resolvedOptions();
+      resolvedLocale = ro.locale || "";
+      timeZone = ro.timeZone || "";
+    } catch (_) {}
+    const displayLocale = Core.resolveDisplayLocale(navLocale, resolvedLocale, timeZone);
     rootEl.querySelectorAll("[data-ts]").forEach((el) => {
       const raw = el.getAttribute("data-ts");
       if (!raw) return;
-      const formatted = Core.formatLocaleDateTime(raw, browserLocale);
+      const formatted = Core.formatLocaleDateTime(raw, displayLocale);
       if (formatted && formatted !== raw) {
         el.textContent = formatted;
       }

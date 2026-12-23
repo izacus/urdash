@@ -191,6 +191,21 @@
     return Number.isNaN(iso.getTime()) ? null : iso;
   }
 
+  function resolveDisplayLocale(navLocale, resolvedLocale, timeZone) {
+    const candidate = String(resolvedLocale || navLocale || "").trim();
+    const lower = candidate.toLowerCase();
+    const tz = String(timeZone || "").trim();
+    // Chrome/Windows installed in English defaults navigator.language to "en-US" even in Europe.
+    // Only keep en-US when the user is actually in an Americas/US timezone; otherwise use European format.
+    if (!candidate || lower === "en" || lower === "en-us") {
+      if (/^(America|US)\//.test(tz) || tz === "Pacific/Honolulu") {
+        return "en-US";
+      }
+      return "de-DE";
+    }
+    return candidate;
+  }
+
   function formatLocaleDateTime(raw, locale, timeZone) {
     const d = parseUrBackupDate(raw);
     if (!d) return String(raw == null ? "" : raw);
@@ -284,6 +299,7 @@
     computePollDelayMs,
     shouldPollNow,
     parseUrBackupDate,
+    resolveDisplayLocale,
     formatLocaleDateTime,
     getLoadingLabel,
     createSubmitGuard,

@@ -218,6 +218,13 @@ test("formatLocaleDateTime formats European fallback and browser locales cleanly
   const fromUnixMs = Core.formatLocaleDateTime("1700000000000", "de-DE", "UTC");
   assert.match(fromUnixMs, /14\.11\.2023.*22:13/);
   assert.equal(Core.parseUrBackupDate("not-a-date"), null);
+
+  // resolveDisplayLocale prefers European format when en-US browser runs outside Americas
+  assert.equal(Core.resolveDisplayLocale("en-US", "en-US", "Europe/Ljubljana"), "de-DE");
+  assert.equal(Core.resolveDisplayLocale("en-US", "en-US", "UTC"), "de-DE");
+  assert.equal(Core.resolveDisplayLocale("en-US", "en-US", "America/New_York"), "en-US");
+  assert.equal(Core.resolveDisplayLocale("sl-SI", "sl-SI", "Europe/Ljubljana"), "sl-SI");
+  assert.equal(Core.resolveDisplayLocale("en-GB", "en-GB", "Europe/London"), "en-GB");
 });
 
 test("getLoadingLabel maps action verbs and honors explicit labels", () => {
