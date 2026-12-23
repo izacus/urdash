@@ -55,11 +55,10 @@ struct DashboardTemplate<'a> {
     active_nav: &'static str,
     overview: &'a ServerOverview,
     clients_count: usize,
-    online_count: usize,
     active_jobs_count: usize,
+    failed_or_delayed_count: usize,
+    health_summary: String,
     recent_errors_7d: u32,
-    offline_summary: String,
-    active_summary: String,
     clamped_used_pct: f64,
     active_jobs: &'a [ActiveJob],
     clients: Vec<Client>,
@@ -283,24 +282,18 @@ fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
 }
 
 async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
-    let online_count = store.clients.iter().filter(|c| c.online).count();
-    let offline_names: Vec<&str> = store
+    let problem_clients: Vec<&str> = store
         .clients
         .iter()
-        .filter(|c| !c.online)
+        .filter(|c| !c.file_ok || c.recent_errors > 0)
         .map(|c| c.name.as_str())
         .collect();
-    let offline_summary = if offline_names.is_empty() {
-        "All clients online".into()
+    let failed_or_delayed_count = problem_clients.len();
+    let health_summary = if problem_clients.is_empty() {
+        "Everything is OK".into()
     } else {
-        format!("Offline: {}", offline_names.join(", "))
+        format!("Needs attention: {}", problem_clients.join(", "))
     };
-
-    let active_summary = store
-        .active_jobs
-        .first()
-        .map(|j| format!("{} · {}% ({})", j.client_name, j.percent, j.speed))
-        .unwrap_or_else(|| "No active jobs".into());
 
     let recent_errors_7d: u32 = store
         .logs
@@ -322,11 +315,10 @@ async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
         active_nav: "dashboard",
         overview: &store.overview,
         clients_count: store.clients.len(),
-        online_count,
         active_jobs_count: store.active_jobs.len(),
+        failed_or_delayed_count,
+        health_summary,
         recent_errors_7d,
-        offline_summary,
-        active_summary,
         clamped_used_pct: store.overview.used_pct.clamp(0.0, 100.0),
         active_jobs: &store.active_jobs,
         clients: sorted_clients,

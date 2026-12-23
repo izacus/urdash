@@ -13,28 +13,24 @@
   </div>
   <div class="page-actions">
     <a href="/clients/add" class="btn">+ Add Client</a>
-    <button type="button" class="btn btn-primary" data-toast="Mock: Queued incremental file backup for {{ online_count }} online clients">Run fleet incremental</button>
+    <button type="button" class="btn btn-primary" data-toast="Mock: Queued incremental file backup for online clients">Run fleet incremental</button>
   </div>
 </div>
 
-<!-- KPI Row -->
-<div class="kpi-grid">
+<!-- KPI Row (3 balanced cards) -->
+<div class="kpi-grid-3">
   <div class="card kpi-card">
     <div class="kpi-label">
-      <span>Online Clients</span>
-      <span class="dot dot-ok" aria-hidden="true"></span>
+      <span>Backup Health</span>
+      <span class="dot {% if failed_or_delayed_count > 0 %}dot-warn{% else %}dot-ok{% endif %}" aria-hidden="true"></span>
     </div>
-    <div class="kpi-value">{{ online_count }} <span class="muted" style="font-size:15px">/ {{ clients_count }}</span></div>
-    <div class="kpi-meta">{{ offline_summary }}</div>
-  </div>
-
-  <div class="card kpi-card">
-    <div class="kpi-label">
-      <span>Active Jobs</span>
-      <span class="dot dot-accent" aria-hidden="true"></span>
-    </div>
-    <div class="kpi-value">{{ active_jobs_count }} <span class="muted" style="font-size:15px">/ {{ overview.max_concurrent }} max</span></div>
-    <div class="kpi-meta">{{ active_summary }}</div>
+    {% if failed_or_delayed_count > 0 %}
+      <div class="kpi-value">{{ failed_or_delayed_count }} <span class="muted" style="font-size:15px">failed / delayed</span></div>
+      <div class="kpi-meta">{{ health_summary }}</div>
+    {% else %}
+      <div class="kpi-value" style="color:var(--ok)">All OK</div>
+      <div class="kpi-meta">No missed, delayed, or failed jobs</div>
+    {% endif %}
   </div>
 
   <div class="card kpi-card">
@@ -50,7 +46,7 @@
   <div class="card kpi-card">
     <div class="kpi-label">
       <span>Log Alerts (7d)</span>
-      <span class="dot dot-warn" aria-hidden="true"></span>
+      <span class="dot {% if recent_errors_7d > 0 %}dot-warn{% else %}dot-ok{% endif %}" aria-hidden="true"></span>
     </div>
     <div class="kpi-value">{{ recent_errors_7d }} <span class="muted" style="font-size:15px">errors</span></div>
     <div class="kpi-meta"><a href="/logs" style="color:var(--accent)">Inspect recent logs →</a></div>
