@@ -58,6 +58,10 @@ async fn live_upstream_read_only_smoke_test() {
         .logs(&session.ses, None)
         .await
         .expect("live a=logs failed");
+    assert!(
+        logs.iter().any(|l| l.action.to_lowercase().contains("incremental")),
+        "expected incremental backup logs when ll=0 is requested"
+    );
     if let Some(first_log) = logs.first() {
         let lines = client
             .log_detail(&session.ses, first_log.id)

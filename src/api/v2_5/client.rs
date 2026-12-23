@@ -381,6 +381,8 @@ impl UrBackupApi for UrBackupV25Client {
 
     async fn logs(&self, ses: &str, client_id: Option<u64>) -> Result<Vec<LogSummary>, ApiError> {
         let mut req = Map::new();
+        // ll=0 requests All logs (Infos + Warnings + Errors); UrBackup defaults to Errors-only (ll=2)
+        req.insert("ll".into(), json!(0));
         if let Some(cid) = client_id {
             req.insert("filter".into(), json!(cid));
         }
@@ -388,20 +390,33 @@ impl UrBackupApi for UrBackupV25Client {
         Ok(raw
             .logs
             .into_iter()
-            .map(|l| LogSummary {
-                id: l.id,
-                client_id: l.clientid,
-                client_name: l.name,
-                backup_time: fmt_unix(l.time),
-                errors: l.errors,
-                warnings: l.warnings,
-                action: match (l.image, l.incremental) {
-                    (false, true) => "Incremental file backup".into(),
-                    (false, false) => "Full file backup".into(),
-                    (true, true) => "Incremental image backup".into(),
-                    (true, false) => "Full image backup".into(),
-                },
-                within_7d: true,
+            .map(|l| {
+                let action = if l.restore {
+                    if l.image { "Image restore".into() } else { "File restore".into() }
+                } else {
+                    let prefix = if l.resumed { "Resumed " } else { "" };
+                    let kind = match (l.image, l.incremental) {
+                        (false, true) => "incremental file backup",
+                        (false, false) => "full file backup",
+                        (true, true) => "incremental image backup",
+                        (true, false) => "full image backup",
+                    };
+                    let mut s = format!("{prefix}{kind}");
+                    if let Some(first) = s.get_mut(0..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    s
+                };
+                LogSummary {
+                    id: l.id,
+                    client_id: l.clientid,
+                    client_name: l.name,
+                    backup_time: fmt_unix(l.time),
+                    errors: l.errors,
+                    warnings: l.warnings,
+                    action,
+                    within_7d: true,
+                }
             })
             .collect())
     }
