@@ -150,6 +150,16 @@
     };
   }
 
+  function parsePollIntervalMs(raw) {
+    const n = Number.parseInt(String(raw == null ? "" : raw), 10);
+    if (!Number.isFinite(n) || n < 2000) return 3000;
+    return Math.min(n, 60000);
+  }
+
+  function shouldPollNow(visibilityState, modalOpen) {
+    return visibilityState === "visible" && !modalOpen;
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -168,5 +178,7 @@
     computeOverrideToggle,
     buildSnapshotSwitchUrl,
     summarizeBulkSelection,
+    parsePollIntervalMs,
+    shouldPollNow,
   };
 });

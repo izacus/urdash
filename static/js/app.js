@@ -491,5 +491,53 @@
       newClientInput.addEventListener("input", updateInstallers);
       updateInstallers();
     }
+
+    // Live auto-refresh polling for Dashboard & Activities (pauses in background tabs)
+    const liveRegion = document.querySelector("[data-live-poll]");
+    if (liveRegion && liveRegion.id) {
+      const pollUrl = liveRegion.getAttribute("data-live-poll") || "";
+      const intervalMs = Core.parsePollIntervalMs(liveRegion.getAttribute("data-live-interval"));
+      const regionId = liveRegion.id;
+      let inFlight = false;
+
+      if (Core.isSafeInternalUrl(pollUrl)) {
+        const tick = async () => {
+          const modalOpen = Boolean(document.getElementById("cmd-backdrop")?.classList.contains("open"));
+          if (inFlight || !Core.shouldPollNow(document.visibilityState, modalOpen)) return;
+          inFlight = true;
+          try {
+            const res = await fetch(pollUrl, {
+              headers: { "X-Requested-With": "XMLHttpRequest" },
+              cache: "no-store",
+            });
+            if (res.redirected && res.url.includes("/login")) {
+              window.location.href = "/login";
+              return;
+            }
+            if (!res.ok) return;
+            const html = await res.text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const fresh = doc.getElementById(regionId);
+            const current = document.getElementById(regionId);
+            if (fresh && current) {
+              current.replaceWith(fresh);
+              // Re-apply any active table search filters after live swap
+              document.querySelectorAll("[data-filter-table]").forEach((inp) => {
+                if (inp.value) inp.dispatchEvent(new Event("input"));
+              });
+            }
+          } catch (_) {
+            // Silently skip transient network blips; next interval retries
+          } finally {
+            inFlight = false;
+          }
+        };
+
+        setInterval(tick, intervalMs);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") tick();
+        });
+      }
+    }
   });
 })();

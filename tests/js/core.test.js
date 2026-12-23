@@ -180,3 +180,14 @@ test("summarizeBulkSelection tracks none, partial, and all-selected states", () 
     label: "4 selected",
   });
 });
+
+test("parsePollIntervalMs and shouldPollNow guard live polling safely", () => {
+  assert.equal(Core.parsePollIntervalMs("3000"), 3000);
+  assert.equal(Core.parsePollIntervalMs("500"), 3000); // enforces >= 2s minimum
+  assert.equal(Core.parsePollIntervalMs("999999"), 60000); // caps at 60s
+  assert.equal(Core.parsePollIntervalMs(null), 3000);
+
+  assert.equal(Core.shouldPollNow("visible", false), true);
+  assert.equal(Core.shouldPollNow("hidden", false), false);
+  assert.equal(Core.shouldPollNow("visible", true), false);
+});
