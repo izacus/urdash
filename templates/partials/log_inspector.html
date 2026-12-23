@@ -1,0 +1,24 @@
+<div id="log-inspector" class="card" data-selected-log="{{ selected_log.id }}" data-active-level="{{ active_level }}">
+  <div class="card-header">
+    <h2 class="card-title">Log Inspector · {{ selected_log.client_name }} ({{ selected_log.backup_time }})</h2>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <a href="/logs?log={{ selected_log.id }}&amp;level=all" data-log-level="all" data-log-id="{{ selected_log.id }}" class="btn btn-sm {% if active_level == "all" %}btn-primary{% endif %}">All</a>
+      <a href="/logs?log={{ selected_log.id }}&amp;level=warn" data-log-level="warn" data-log-id="{{ selected_log.id }}" class="btn btn-sm {% if active_level == "warn" %}btn-primary{% endif %}">Warnings+</a>
+      <a href="/logs?log={{ selected_log.id }}&amp;level=error" data-log-level="error" data-log-id="{{ selected_log.id }}" class="btn btn-sm {% if active_level == "error" %}btn-primary{% endif %}">Errors</a>
+      <span class="badge badge-err mono">{{ selected_log.errors }} err · {{ selected_log.warnings }} warn</span>
+    </div>
+  </div>
+  <div class="log-box">
+    {% if log_lines.is_empty() %}
+      <div class="muted" style="padding:14px;text-align:center">No log lines match this severity filter.</div>
+    {% else %}
+      {% for line in log_lines %}
+      <div class="log-row lvl-{{ line.level }}">
+        <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center;font-size:10.5px">{{ line.level }}</span>
+        <span class="faint nowrap log-time">{{ line.time }}</span>
+        <span style="overflow-wrap:anywhere">{{ line.message }}</span>
+      </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+</div>

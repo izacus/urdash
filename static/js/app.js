@@ -139,6 +139,41 @@
     }
   });
 
+  async function loadLogInspector(logId, level) {
+    if (!logId) return;
+    const target = document.getElementById("log-inspector");
+    if (!target) return;
+    const safeLevel = level || "all";
+    const url = `/logs/inspector?log=${encodeURIComponent(logId)}&level=${encodeURIComponent(safeLevel)}`;
+    try {
+      const res = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } });
+      if (!res.ok) return;
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const fresh = doc.getElementById("log-inspector");
+      if (!fresh) return;
+      target.replaceWith(fresh);
+
+      // Update selected row highlight and Inspect/Viewing button states
+      document.querySelectorAll("tr[data-log-row]").forEach((tr) => {
+        const isSel = tr.getAttribute("data-log-row") === String(logId);
+        tr.classList.toggle("row-selected", isSel);
+        const btn = tr.querySelector("a[data-log-row-btn]");
+        if (btn) {
+          btn.classList.toggle("btn-primary", isSel);
+          btn.textContent = isSel ? "Viewing" : "Inspect";
+          btn.setAttribute("href", `/logs?log=${encodeURIComponent(tr.getAttribute("data-log-row") || "")}&level=${encodeURIComponent(safeLevel)}`);
+        }
+      });
+
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", `/logs?log=${encodeURIComponent(logId)}&level=${encodeURIComponent(safeLevel)}`);
+      }
+    } catch (_) {
+      window.location.href = `/logs?log=${encodeURIComponent(logId)}&level=${encodeURIComponent(safeLevel)}`;
+    }
+  }
+
   // Delegated click handler for safe [data-toast] and [data-copy]
   document.addEventListener("click", (e) => {
     const copyEl = e.target.closest("[data-copy]");
@@ -155,6 +190,35 @@
       showToast(toastEl.getAttribute("data-toast") || "");
       return;
     }
+
+    // In-place Log Inspector swap on /logs (row click, Inspect button, or severity filter)
+    const levelBtn = e.target.closest("a[data-log-level]");
+    if (levelBtn && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const logId = levelBtn.getAttribute("data-log-id");
+      const level = levelBtn.getAttribute("data-log-level") || "all";
+      loadLogInspector(logId, level);
+      return;
+    }
+
+    const logRowBtn = e.target.closest("a[data-log-row-btn]");
+    if (logRowBtn && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const logId = logRowBtn.getAttribute("data-log-row-btn");
+      const curLevel = document.getElementById("log-inspector")?.getAttribute("data-active-level") || "all";
+      loadLogInspector(logId, curLevel);
+      return;
+    }
+
+    const logRow = e.target.closest("tr[data-log-row]");
+    if (logRow && !e.target.closest("a, button, input, select, label")) {
+      if (window.getSelection && window.getSelection().toString()) return;
+      const logId = logRow.getAttribute("data-log-row");
+      const curLevel = document.getElementById("log-inspector")?.getAttribute("data-active-level") || "all";
+      loadLogInspector(logId, curLevel);
+      return;
+    }
+
     const row = e.target.closest("tr[data-href]");
     if (row && !e.target.closest("a, button, input, select, label")) {
       if (window.getSelection && window.getSelection().toString()) return;

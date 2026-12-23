@@ -133,13 +133,27 @@ struct LogsTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "partials/log_inspector.html")]
+struct LogInspectorPartial {
+    selected_log: LogSummary,
+    active_level: String,
+    log_lines: Vec<LogLine>,
+}
+
+struct ClientStorageRow {
+    client: Client,
+    sparkline_svg: String,
+    delta_label: String,
+}
+
+#[derive(Template)]
 #[template(path = "storage.html")]
 struct StorageTemplate<'a> {
     active_nav: &'static str,
     overview: &'a ServerOverview,
     clients_count: usize,
     active_jobs_count: usize,
-    clients: &'a [Client],
+    client_rows: Vec<ClientStorageRow>,
     storage_svg: String,
     trend_start_label: String,
     trend_min_label: String,
@@ -453,7 +467,7 @@ async fn activities(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
-async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -> Response {
+fn resolve_log_inspector(store: &MockStore, q: &LogsQuery) -> (LogSummary, String, Vec<LogLine>) {
     let selected_log = q
         .log
         .and_then(|lid| store.logs.iter().find(|l| l.id == lid))
@@ -487,6 +501,12 @@ async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -
         })
         .collect();
 
+    (selected_log, active_level, log_lines)
+}
+
+async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -> Response {
+    let (selected_log, active_level, log_lines) = resolve_log_inspector(&store, &q);
+
     HtmlTemplate(LogsTemplate {
         active_nav: "logs",
         overview: &store.overview,
@@ -500,15 +520,100 @@ async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -
     .into_response()
 }
 
+async fn logs_inspector(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -> Response {
+    let (selected_log, active_level, log_lines) = resolve_log_inspector(&store, &q);
+    HtmlTemplate(LogInspectorPartial {
+        selected_log,
+        active_level,
+        log_lines,
+    })
+    .into_response()
+}
+
+fn render_sparkline_svg(points: &[StoragePoint], grad_id: &str) -> String {
+    let valid: Vec<&StoragePoint> = points.iter().filter(|p| p.gb.is_finite()).collect();
+    if valid.len() < 2 {
+        return String::new();
+    }
+    let width = 108.0_f64;
+    let height = 26.0_f64;
+    let pad_x = 3.0;
+    let pad_y = 4.0;
+    let min_v = valid.iter().map(|p| p.gb).fold(f64::INFINITY, f64::min);
+    let max_v = valid.iter().map(|p| p.gb).fold(f64::NEG_INFINITY, f64::max);
+    let span_v = (max_v - min_v).max(0.2);
+    let inner_w = width - pad_x * 2.0;
+    let inner_h = height - pad_y * 2.0;
+
+    let mut coords = Vec::with_capacity(valid.len());
+    for (i, p) in valid.iter().enumerate() {
+        let x = pad_x + (i as f64 / (valid.len() - 1) as f64) * inner_w;
+        let y = pad_y + (1.0 - (p.gb - min_v) / span_v) * inner_h;
+        coords.push((x, y));
+    }
+
+    let line_pts: String = coords
+        .iter()
+        .map(|(x, y)| format!("{x:.1},{y:.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let area_pts = format!(
+        "{:.1},{:.1} {} {:.1},{:.1}",
+        pad_x,
+        height - pad_y,
+        line_pts,
+        width - pad_x,
+        height - pad_y
+    );
+    let (last_x, last_y) = coords[coords.len() - 1];
+
+    format!(
+        r#"<svg viewBox="0 0 {width} {height}" width="108" height="26" role="img" aria-label="14-day storage trend" style="display:block">
+  <defs>
+    <linearGradient id="{grad_id}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+  <polygon points="{area_pts}" fill="url(#{grad_id})"/>
+  <polyline points="{line_pts}" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="{last_x:.1}" cy="{last_y:.1}" r="2.4" fill="var(--accent)"/>
+</svg>"#
+    )
+}
+
 async fn storage(State(store): State<Arc<MockStore>>) -> Response {
     let (trend_start_label, trend_min_label, trend_end_label) =
         trend_labels(&store.storage_series_day);
+    let client_rows: Vec<ClientStorageRow> = store
+        .clients
+        .iter()
+        .map(|c| {
+            let series = store.client_storage_series(c);
+            let first = series.first().map(|p| p.gb).unwrap_or(0.0);
+            let last = series.last().map(|p| p.gb).unwrap_or(0.0);
+            let diff = last - first;
+            let delta_label = if diff >= 0.0 {
+                format!("+{diff:.1} GiB")
+            } else {
+                format!("{diff:.1} GiB")
+            };
+            let sparkline_svg = render_sparkline_svg(&series, &format!("sparkGrad{}", c.id));
+            ClientStorageRow {
+                client: c.clone(),
+                sparkline_svg,
+                delta_label,
+            }
+        })
+        .collect();
+
     HtmlTemplate(StorageTemplate {
         active_nav: "storage",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
-        clients: &store.clients,
+        client_rows,
         storage_svg: render_storage_svg(&store.storage_series_day, 180.0, "storageAreaGrad"),
         trend_start_label,
         trend_min_label,
@@ -576,6 +681,7 @@ async fn main() {
         .route("/clients/{id}", get(client_detail))
         .route("/activities", get(activities))
         .route("/logs", get(logs))
+        .route("/logs/inspector", get(logs_inspector))
         .route("/storage", get(storage))
         .route("/settings", get(settings))
         .route("/static/{*path}", get(static_handler))

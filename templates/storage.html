@@ -30,13 +30,13 @@
   <div class="card">
     <div class="card-header"><h2 class="card-title">Allocation by Client</h2></div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:14px">
-      {% for c in clients %}
+      {% for row in client_rows %}
       <div>
         <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:5px;gap:8px">
-          <a href="/clients/{{ c.id }}?tab=storage" class="cell-link">{{ c.name }}</a>
-          <span class="mono nowrap">{{ c.storage_human }} <span class="muted">({{ c.storage_pct }}%)</span></span>
+          <a href="/clients/{{ row.client.id }}?tab=storage" class="cell-link">{{ row.client.name }}</a>
+          <span class="mono nowrap">{{ row.client.storage_human }} <span class="muted">({{ row.client.storage_pct }}%)</span></span>
         </div>
-        <div class="progress-track"><div class="progress-fill" style="width:{{ c.storage_pct }}%"></div></div>
+        <div class="progress-track"><div class="progress-fill" style="width:{{ row.client.storage_pct }}%"></div></div>
       </div>
       {% endfor %}
     </div>
@@ -47,20 +47,26 @@
   <div class="card-header"><h2 class="card-title">Backup Statistics</h2></div>
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>Client</th><th>Group</th><th style="text-align:right">Images</th><th style="text-align:right">Files</th><th style="text-align:right">Total</th><th style="text-align:right">Share</th></tr></thead>
+      <thead><tr><th>Client</th><th>Group</th><th>14d Growth</th><th style="text-align:right">Images</th><th style="text-align:right">Files</th><th style="text-align:right">Total</th><th style="text-align:right">Share</th></tr></thead>
       <tbody>
-        {% for c in clients %}
-        <tr>
-          <td class="nowrap"><a href="/clients/{{ c.id }}?tab=storage" class="cell-link">{{ c.name }}</a></td>
-          <td><span class="badge badge-neutral">{{ c.group }}</span></td>
-          <td class="mono faint nowrap" style="text-align:right">{{ c.image_storage_human }}</td>
-          <td class="mono nowrap" style="text-align:right">{{ c.file_storage_human }}</td>
-          <td class="mono nowrap" style="text-align:right;font-weight:600">{{ c.storage_human }}</td>
-          <td class="mono muted nowrap" style="text-align:right">{{ c.storage_pct }}%</td>
+        {% for row in client_rows %}
+        <tr class="clickable-row" data-href="/clients/{{ row.client.id }}?tab=storage">
+          <td class="nowrap"><a href="/clients/{{ row.client.id }}?tab=storage" class="cell-link">{{ row.client.name }}</a></td>
+          <td><span class="badge badge-neutral">{{ row.client.group }}</span></td>
+          <td class="nowrap">
+            <div style="display:inline-flex;align-items:center;gap:10px">
+              {{ row.sparkline_svg|safe }}
+              <span class="mono muted" style="font-size:11.5px">{{ row.delta_label }}</span>
+            </div>
+          </td>
+          <td class="mono faint nowrap" style="text-align:right">{{ row.client.image_storage_human }}</td>
+          <td class="mono nowrap" style="text-align:right">{{ row.client.file_storage_human }}</td>
+          <td class="mono nowrap" style="text-align:right;font-weight:600">{{ row.client.storage_human }}</td>
+          <td class="mono muted nowrap" style="text-align:right">{{ row.client.storage_pct }}%</td>
         </tr>
         {% endfor %}
         <tr style="background:var(--bg-subtle);font-weight:650">
-          <td colspan="2">Total</td>
+          <td colspan="3">Total</td>
           <td class="mono nowrap" style="text-align:right">0 B</td>
           <td class="mono nowrap" style="text-align:right">{{ overview.used_human }}</td>
           <td class="mono nowrap" style="text-align:right">{{ overview.used_human }}</td>
