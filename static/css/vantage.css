@@ -558,6 +558,7 @@ table.data-table td {
 table.data-table tr:last-child td { border-bottom: none; }
 table.data-table tbody tr:hover { background: var(--bg-hover); }
 table.data-table tbody tr.row-selected { background: var(--accent-soft); }
+table.data-table tbody tr.clickable-row { cursor: pointer; }
 
 .cell-link { font-weight: 600; color: var(--text); }
 .cell-link:hover { color: var(--accent); }

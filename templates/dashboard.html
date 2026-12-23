@@ -104,7 +104,7 @@
           </thead>
           <tbody>
             {% for c in clients %}
-            <tr>
+            <tr class="clickable-row" data-href="/clients/{{ c.id }}">
               <td>
                 <div style="display:flex;align-items:center;gap:8px">
                   <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" aria-hidden="true"></span>

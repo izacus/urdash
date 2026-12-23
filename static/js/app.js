@@ -153,6 +153,19 @@
     const toastEl = e.target.closest("[data-toast]");
     if (toastEl && !toastEl.disabled) {
       showToast(toastEl.getAttribute("data-toast") || "");
+      return;
+    }
+    const row = e.target.closest("tr[data-href]");
+    if (row && !e.target.closest("a, button, input, select, label")) {
+      if (window.getSelection && window.getSelection().toString()) return;
+      const href = row.getAttribute("data-href") || "";
+      if (href.startsWith("/")) {
+        if (e.ctrlKey || e.metaKey) {
+          window.open(href, "_blank", "noopener");
+        } else {
+          window.location.href = href;
+        }
+      }
     }
   });
 
