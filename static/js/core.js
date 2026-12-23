@@ -152,8 +152,13 @@
 
   function parsePollIntervalMs(raw) {
     const n = Number.parseInt(String(raw == null ? "" : raw), 10);
-    if (!Number.isFinite(n) || n < 2000) return 3000;
+    if (!Number.isFinite(n) || n < 1000) return 3000;
     return Math.min(n, 60000);
+  }
+
+  function computePollDelayMs(hasActiveJobs, idleIntervalRaw) {
+    if (hasActiveJobs === true || hasActiveJobs === "true") return 1000;
+    return parsePollIntervalMs(idleIntervalRaw);
   }
 
   function shouldPollNow(visibilityState, modalOpen) {
@@ -276,6 +281,7 @@
     buildSnapshotSwitchUrl,
     summarizeBulkSelection,
     parsePollIntervalMs,
+    computePollDelayMs,
     shouldPollNow,
     parseUrBackupDate,
     formatLocaleDateTime,

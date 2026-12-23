@@ -998,4 +998,5 @@ use urui::web::{build_app, parse_env_bool, AppState};
         assert!(idx_dash_html.contains("Indexing files on client…"));
         assert!(idx_dash_html.contains("Soft quota: 800 GiB"));
         assert!(!idx_dash_html.contains("Server quota"));
+        assert!(idx_dash_html.contains("data-live-active=\"true\""));
     }

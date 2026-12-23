@@ -17,7 +17,7 @@
 </div>
 {% endif %}
 
-<div id="activities-live" data-live-poll="/activities" data-live-interval="3000" style="display:flex;flex-direction:column;gap:16px">
+<div id="activities-live" data-live-poll="/activities" data-live-interval="3000" data-live-active="{% if !active_jobs.is_empty() %}true{% else %}false{% endif %}" style="display:flex;flex-direction:column;gap:16px">
 <div class="card">
   <div class="card-header">
     <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Jobs ({{ active_jobs.len() }})</h2>

@@ -719,20 +719,36 @@
       updateInstallers();
     }
 
-    // Live auto-refresh polling for Dashboard & Activities (pauses in background tabs)
+    // Adaptive live auto-refresh polling for Dashboard & Activities
+    // (1s while any active job is running, 3s when idle; pauses in background tabs)
     const liveRegion = document.querySelector("[data-live-poll]");
     if (liveRegion && liveRegion.id) {
       const pollUrl = liveRegion.getAttribute("data-live-poll") || "";
-      const intervalMs = Core.parsePollIntervalMs(liveRegion.getAttribute("data-live-interval"));
+      const idleIntervalRaw = liveRegion.getAttribute("data-live-interval");
       const regionId = liveRegion.id;
       let inFlight = false;
+      let pollTimer = null;
 
       if (Core.isSafeInternalUrl(pollUrl)) {
+        const nextDelay = () => {
+          const el = document.getElementById(regionId);
+          const hasActive = el ? el.getAttribute("data-live-active") === "true" : false;
+          return Core.computePollDelayMs(hasActive, idleIntervalRaw);
+        };
+
+        const scheduleNext = () => {
+          clearTimeout(pollTimer);
+          pollTimer = setTimeout(tick, nextDelay());
+        };
+
         const tick = async () => {
           const modalOpen = Boolean(document.getElementById("cmd-backdrop")?.classList.contains("open"));
           const currentEl = document.getElementById(regionId);
           const focusInside = Boolean(currentEl && document.activeElement && currentEl.contains(document.activeElement));
-          if (inFlight || focusInside || !Core.shouldPollNow(document.visibilityState, modalOpen)) return;
+          if (inFlight || focusInside || !Core.shouldPollNow(document.visibilityState, modalOpen)) {
+            scheduleNext();
+            return;
+          }
           inFlight = true;
           try {
             const res = await fetch(pollUrl, {
@@ -760,12 +776,16 @@
             // Silently skip transient network blips; next interval retries
           } finally {
             inFlight = false;
+            scheduleNext();
           }
         };
 
-        setInterval(tick, intervalMs);
+        scheduleNext();
         document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible") tick();
+          if (document.visibilityState === "visible") {
+            clearTimeout(pollTimer);
+            tick();
+          }
         });
       }
     }

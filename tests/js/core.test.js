@@ -181,11 +181,18 @@ test("summarizeBulkSelection tracks none, partial, and all-selected states", () 
   });
 });
 
-test("parsePollIntervalMs and shouldPollNow guard live polling safely", () => {
+test("parsePollIntervalMs, computePollDelayMs, and shouldPollNow guard live polling safely", () => {
   assert.equal(Core.parsePollIntervalMs("3000"), 3000);
-  assert.equal(Core.parsePollIntervalMs("500"), 3000); // enforces >= 2s minimum
+  assert.equal(Core.parsePollIntervalMs("1000"), 1000);
+  assert.equal(Core.parsePollIntervalMs("500"), 3000); // enforces >= 1s minimum
   assert.equal(Core.parsePollIntervalMs("999999"), 60000); // caps at 60s
   assert.equal(Core.parsePollIntervalMs(null), 3000);
+
+  // Active jobs poll every 1s; idle uses configured interval (3s)
+  assert.equal(Core.computePollDelayMs(true, "3000"), 1000);
+  assert.equal(Core.computePollDelayMs("true", "3000"), 1000);
+  assert.equal(Core.computePollDelayMs(false, "3000"), 3000);
+  assert.equal(Core.computePollDelayMs("false", "3000"), 3000);
 
   assert.equal(Core.shouldPollNow("visible", false), true);
   assert.equal(Core.shouldPollNow("hidden", false), false);
