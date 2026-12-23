@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1-bookworm AS builder
+FROM rust:1-alpine AS builder
 WORKDIR /app
+
+# musl toolchain needed to compile ring's crypto primitives into a 100% static binary
+RUN apk add --no-cache build-base
 
 # Cache dependency compilation separately from source changes
 COPY Cargo.toml Cargo.lock ./
@@ -11,7 +14,7 @@ RUN mkdir -p src \
     && cargo build --release --locked \
     && rm -rf src
 
-# Build real application (rust-embed bundles static/ and askama compiles templates/ into the single binary)
+# Build static musl binary (rust-embed bundles static/ and askama compiles templates/ inside)
 COPY src ./src
 COPY templates ./templates
 COPY static ./static
@@ -19,18 +22,14 @@ RUN touch src/lib.rs src/main.rs \
     && cargo build --release --locked \
     && strip target/release/urui
 
-FROM debian:bookworm-slim AS runtime
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin urui
+# ~2 MB static distroless image: no shell, no libc, includes CA roots & nonroot user (65532)
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 
-COPY --from=builder /app/target/release/urui /usr/local/bin/urui
+COPY --from=builder /app/target/release/urui /urui
 
 ENV URUI_BIND=0.0.0.0:3000 \
     URUI_HTTPS_BIND=0.0.0.0:3443
 
 EXPOSE 3000 3443
 
-USER urui
-ENTRYPOINT ["/usr/local/bin/urui"]
+ENTRYPOINT ["/urui"]
