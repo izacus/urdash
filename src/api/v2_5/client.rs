@@ -42,12 +42,25 @@ impl UrBackupV25Client {
         if let Some(token) = ses {
             payload.insert("ses".into(), Value::String(token.to_string()));
         }
+        // UrBackup 2.5.x accepts application/x-www-form-urlencoded POST bodies and responds with JSON
+        let form_pairs: Vec<(String, String)> = payload
+            .into_iter()
+            .map(|(k, v)| {
+                let s = match v {
+                    Value::String(s) => s,
+                    Value::Bool(b) => if b { "true".into() } else { "false".into() },
+                    other => other.to_string(),
+                };
+                (k, s)
+            })
+            .collect();
+
         let url = build_rpc_url(&self.base_url, action);
         let resp = self
             .http
             .post(&url)
             .header("X-Requested-With", "XMLHttpRequest")
-            .json(&Value::Object(payload))
+            .form(&form_pairs)
             .send()
             .await
             .map_err(|e| ApiError::Http(e.to_string()))?;
@@ -522,7 +535,7 @@ impl UrBackupApi for UrBackupV25Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{extract::Query, routing::post, Json, Router};
+    use axum::{extract::Query, routing::post, Form, Json, Router};
     use std::sync::{Arc, Mutex};
 
     #[derive(Deserialize)]
@@ -530,13 +543,13 @@ mod tests {
         a: String,
     }
 
-    async fn spawn_fake_urbackup() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
-        let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    async fn spawn_fake_urbackup() -> (String, Arc<Mutex<Vec<(String, HashMap<String, String>)>>>) {
+        let calls: Arc<Mutex<Vec<(String, HashMap<String, String>)>>> = Arc::new(Mutex::new(Vec::new()));
         let calls_ref = calls.clone();
 
         let app = Router::new().route(
             "/x",
-            post(move |Query(q): Query<ActionQuery>, Json(body): Json<Value>| {
+            post(move |Query(q): Query<ActionQuery>, Form(body): Form<HashMap<String, String>>| {
                 let calls = calls_ref.clone();
                 async move {
                     calls.lock().unwrap().push((q.a.clone(), body.clone()));
@@ -549,11 +562,11 @@ mod tests {
                         })),
                         "login" => {
                             let expected = compute_login_hash("hunter2", "testsalt", "rand42", Some(100));
-                            let ok = body.get("password").and_then(|v| v.as_str()) == Some(expected.as_str());
+                            let ok = body.get("password").map(|s| s.as_str()) == Some(expected.as_str());
                             Json(json!({ "success": ok, "ses": "ses_authed_99" }))
                         }
                         "status" => {
-                            if body.get("ses").and_then(|v| v.as_str()) != Some("ses_authed_99") {
+                            if body.get("ses").map(|s| s.as_str()) != Some("ses_authed_99") {
                                 return Json(json!({ "error": 1 }));
                             }
                             Json(json!({
@@ -570,7 +583,7 @@ mod tests {
                             "settings": { "backupfolder": "/backups", "max_sim_backups": "2" }
                         })),
                         "start_restore" => {
-                            if body.get("ses").and_then(|v| v.as_str()) != Some("ses_authed_99") {
+                            if body.get("ses").map(|s| s.as_str()) != Some("ses_authed_99") {
                                 return Json(json!({ "error": 1 }));
                             }
                             Json(json!({ "ok": true }))
@@ -623,10 +636,10 @@ mod tests {
         let recorded = calls.lock().unwrap();
         let last = recorded.last().unwrap();
         assert_eq!(last.0, "settings");
-        assert_eq!(last.1["sa"], "clientsettings_save");
-        assert_eq!(last.1["t_clientid"], 1);
-        assert_eq!(last.1["exclude_files"], "*/node_modules/*;*.tmp");
-        assert_eq!(last.1["max_sim_backups"], "4");
+        assert_eq!(last.1.get("sa").map(|s| s.as_str()), Some("clientsettings_save"));
+        assert_eq!(last.1.get("t_clientid").map(|s| s.as_str()), Some("1"));
+        assert_eq!(last.1.get("exclude_files").map(|s| s.as_str()), Some("*/node_modules/*;*.tmp"));
+        assert_eq!(last.1.get("max_sim_backups").map(|s| s.as_str()), Some("4"));
     }
 
     #[tokio::test]
@@ -675,11 +688,13 @@ mod tests {
         // Verify exact upstream RPC payloads recorded
         let recorded = calls.lock().unwrap();
         assert_eq!(recorded[0].0, "start_restore");
-        assert_eq!(recorded[0].1["path"], "dietpi_boot");
-        assert_eq!(recorded[0].1["restore_file"], false);
-        assert_eq!(recorded[1].1["path"], "dietpi_boot/func");
-        assert_eq!(recorded[1].1["restore_file"], false);
-        assert_eq!(recorded[2].1["path"], "Users/My Docs/report & notes.md");
-        assert_eq!(recorded[2].1["restore_file"], true);
+        assert_eq!(recorded[0].1.get("path").map(|s| s.as_str()), Some("dietpi_boot"));
+        assert_eq!(recorded[0].1.get("restore_file").map(|s| s.as_str()), Some("false"));
+        assert_eq!(recorded[1].0, "start_restore");
+        assert_eq!(recorded[1].1.get("path").map(|s| s.as_str()), Some("dietpi_boot/func"));
+        assert_eq!(recorded[1].1.get("restore_file").map(|s| s.as_str()), Some("false"));
+        assert_eq!(recorded[2].0, "start_restore");
+        assert_eq!(recorded[2].1.get("path").map(|s| s.as_str()), Some("Users/My Docs/report & notes.md"));
+        assert_eq!(recorded[2].1.get("restore_file").map(|s| s.as_str()), Some("true"));
     }
 }
