@@ -420,6 +420,38 @@ button, input, select, textarea { font: inherit; color: inherit; }
   gap: 14px;
 }
 
+.grid-side-main {
+  display: grid;
+  grid-template-columns: minmax(240px, 290px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.scope-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+.scope-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  transition: background 120ms ease;
+}
+
+.scope-list-item:last-child { border-bottom: none; }
+.scope-list-item:hover { background: var(--bg-hover); }
+.scope-list-item.active {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  padding-left: 11px;
+}
+
 .card {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -746,7 +778,7 @@ table.data-table tbody tr.clickable-row { cursor: pointer; }
    ========================================================================== */
 @media (max-width: 1120px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid-main-side, .grid-2 { grid-template-columns: 1fr; }
+  .grid-main-side, .grid-side-main, .grid-2 { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 900px) {

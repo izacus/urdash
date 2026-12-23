@@ -360,6 +360,22 @@
       });
     });
 
+    document.querySelectorAll("[data-filter-list]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const container = document.getElementById(el.getAttribute("data-filter-list") || "");
+        if (!container) return;
+        const items = Array.from(container.querySelectorAll(".scope-list-item"));
+        const matches = Core.matchTableRows(items.map((i) => i.textContent || ""), el.value);
+        let visible = 0;
+        items.forEach((item, idx) => {
+          item.style.display = matches[idx] ? "" : "none";
+          if (matches[idx]) visible++;
+        });
+        const empty = container.querySelector(".list-empty");
+        if (empty) empty.style.display = visible === 0 ? "block" : "none";
+      });
+    });
+
     const newClientInput = document.getElementById("new-client-name");
     if (newClientInput) {
       const updateInstallers = () => {

@@ -722,7 +722,12 @@ async fn settings(
     let (active_scope, scope_target, scope_name, scope_title, inheritance_chain, is_scoped, selected_group, fields) =
         match q.scope.as_deref() {
             Some("group") => {
-                if let Some(grp) = store.groups.iter().find(|g| g.name == target) {
+                let matched_group = if target.is_empty() {
+                    store.groups.first()
+                } else {
+                    store.groups.iter().find(|g| g.name == target)
+                };
+                if let Some(grp) = matched_group {
                     (
                         "group".to_string(),
                         grp.name.clone(),
@@ -747,7 +752,12 @@ async fn settings(
                 }
             }
             Some("client") => {
-                if let Some(client) = target.parse::<u64>().ok().and_then(|id| store.client_by_id(id)) {
+                let matched_client = if target.is_empty() {
+                    store.clients.first()
+                } else {
+                    target.parse::<u64>().ok().and_then(|id| store.client_by_id(id))
+                };
+                if let Some(client) = matched_client {
                     (
                         "client".to_string(),
                         client.id.to_string(),
@@ -1126,6 +1136,16 @@ mod tests {
 
     #[tokio::test]
     async fn settings_supports_server_group_and_client_drill_down() {
+        // Default Groups tab selects first group automatically
+        let (s0, _, grp_default) = get_page("/settings?scope=group").await;
+        assert_eq!(s0, StatusCode::OK);
+        assert!(grp_default.contains("Group Policy Overrides · Windows"));
+
+        // Default Clients tab selects first client automatically
+        let (s0c, _, cli_default) = get_page("/settings?scope=client").await;
+        assert_eq!(s0c, StatusCode::OK);
+        assert!(cli_default.contains("Client Policy Overrides · Charon"));
+
         let (s1, _, grp_win) = get_page("/settings?scope=group&target=Windows").await;
         assert_eq!(s1, StatusCode::OK);
         assert!(grp_win.contains("Group Policy Overrides · Windows"));

@@ -5,11 +5,11 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h1 class="page-title">Settings · {{ scope_title }}</h1>
+    <h1 class="page-title">Settings</h1>
     <p class="page-subtitle mono">{{ inheritance_chain }}</p>
   </div>
   <div class="page-actions">
-    <input type="search" class="input" placeholder="Search settings…" data-filter-settings="settings-list" aria-label="Search settings" style="min-width:210px" />
+    <input type="search" class="input" placeholder="Search settings…" data-filter-settings="settings-list" aria-label="Search settings" style="min-width:200px" />
     {% if is_scoped %}
       <button type="button" class="btn" data-toast="Mock: Reset all overrides on {{ scope_name }}">Reset All</button>
     {% endif %}
@@ -23,99 +23,112 @@
 </div>
 {% endif %}
 
-<!-- 3-Tier Scope Bar -->
+<!-- Scalable 3-Tab Scope Navigation -->
 <div class="tabs" role="tablist" aria-label="Settings scope">
-  <a href="/settings" class="tab {% if active_scope == "server" %}active{% endif %}">Server Defaults</a>
-  {% for g in groups %}
-  <a href="/settings?scope=group&amp;target={{ g.name }}" class="tab {% if active_scope == "group" && scope_name == g.name %}active{% endif %}">
-    Group: {{ g.name }}
-    <span class="badge badge-neutral mono" style="margin-left:5px;font-size:10.5px">{{ g.overrides_count }}</span>
-  </a>
-  {% endfor %}
+  <a href="/settings" class="tab {% if active_scope == "server" %}active{% endif %}">Server</a>
+  <a href="/settings?scope=group" class="tab {% if active_scope == "group" %}active{% endif %}">Groups ({{ groups.len() }})</a>
+  <a href="/settings?scope=client" class="tab {% if active_scope == "client" %}active{% endif %}">Clients ({{ all_clients.len() }})</a>
 </div>
 
-<div class="grid-main-side">
-  <!-- Settings Fields Panel -->
+{% if active_scope == "server" %}
   <form id="settings-form" method="post" action="/settings" style="min-width:0">
-    <input type="hidden" name="_scope" value="{{ active_scope }}" />
-    <input type="hidden" name="_target" value="{{ scope_target }}" />
+    <input type="hidden" name="_scope" value="server" />
+    <input type="hidden" name="_target" value="" />
     <div id="settings-list" class="card">
-    <div class="card-header">
-      <h2 class="card-title">
-        {% if active_scope == "server" %}
-          Server-Wide Defaults
-        {% else if active_scope == "group" %}
-          Group Policy Overrides · {{ scope_name }}
-        {% else %}
-          Client Policy Overrides · {{ scope_name }}
-        {% endif %}
-      </h2>
-      {% if is_scoped %}
-        <span class="muted" style="font-size:12px">Click <strong>Override</strong> on any inherited field to customize it here</span>
-      {% else %}
+      <div class="card-header">
+        <h2 class="card-title">Server-Wide Defaults</h2>
         <span class="badge badge-neutral">Base Scope</span>
-      {% endif %}
-    </div>
-
-    {% for sec in setting_sections %}
-    <div class="setting-section">
-      <div class="setting-section-header">{{ sec.name }}</div>
-      {% for f in sec.fields %}
-      <div
-        class="setting-row"
-        data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
-        data-scope-name="{{ scope_name }}"
-        data-inherited-label="{{ f.inherited_label }}"
-        data-inherited-value="{{ f.inherited_value }}"
-      >
-        <div>
-          <label for="set-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span>{{ f.label }}</span>
-            {% if is_scoped %}
-              <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
-            {% endif %}
-          </label>
-          <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
-          {% if is_scoped %}
-          <div style="margin-top:8px">
-            <button
-              type="button"
-              class="btn btn-sm"
-              data-override-toggle
-              aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
-            >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
-          </div>
-          {% endif %}
-        </div>
-        <div>
-          {% if f.kind == "list" %}
-            <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" {% if is_scoped && !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
-          {% else if f.kind == "bool" %}
-            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-              <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if is_scoped && !f.is_overridden %}disabled{% endif %} /> Enabled
+      </div>
+      {% for sec in setting_sections %}
+      <div class="setting-section">
+        <div class="setting-section-header">{{ sec.name }}</div>
+        {% for f in sec.fields %}
+        <div class="setting-row">
+          <div>
+            <label for="set-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>{{ f.label }}</span>
             </label>
-          {% else %}
-            <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if is_scoped && !f.is_overridden %}disabled{% endif %} />
-          {% endif %}
+            <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+          </div>
+          <div>
+            {% if f.kind == "list" %}
+              <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea">{{ f.value }}</textarea>
+            {% else if f.kind == "bool" %}
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+                <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} /> Enabled
+              </label>
+            {% else %}
+              <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" />
+            {% endif %}
+          </div>
         </div>
+        {% endfor %}
       </div>
       {% endfor %}
-    </div>
-    {% endfor %}
-
-    <div class="settings-empty muted" style="display:none;padding:24px;text-align:center">No settings match your search.</div>
+      <div class="settings-empty muted" style="display:none;padding:24px;text-align:center">No settings match your search.</div>
     </div>
   </form>
 
-  <!-- Right Rail: Drill-Down into Groups & Individual Clients -->
+{% else %}
+<div class="grid-side-main">
+  <!-- Left Master Pane: Searchable Groups or Clients List -->
+  <div class="card">
+    {% if active_scope == "group" %}
+      <div class="card-header">
+        <h2 class="card-title">Groups</h2>
+        <button type="button" class="btn btn-sm" data-toast="Mock: Create new client group">+ New</button>
+      </div>
+      <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
+        <input type="search" class="input" style="width:100%" placeholder="Filter groups…" data-filter-list="scope-picker-list" aria-label="Filter groups" />
+      </div>
+      <div id="scope-picker-list" class="scope-list">
+        {% for g in groups %}
+        <a href="/settings?scope=group&amp;target={{ g.name }}" class="scope-list-item {% if scope_name == g.name %}active{% endif %}">
+          <div style="min-width:0">
+            <div style="font-weight:600">{{ g.name }}</div>
+            <div class="faint" style="font-size:11.5px">{{ g.members.len() }} clients</div>
+          </div>
+          <span class="badge badge-neutral mono">{{ g.overrides_count }}</span>
+        </a>
+        {% endfor %}
+        <div class="list-empty muted" style="display:none;padding:18px;text-align:center;font-size:12.5px">No matching groups.</div>
+      </div>
+    {% else %}
+      <div class="card-header">
+        <h2 class="card-title">Clients</h2>
+        <span class="mono faint" style="font-size:11.5px">* = override</span>
+      </div>
+      <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
+        <input type="search" class="input" style="width:100%" placeholder="Filter clients…" data-filter-list="scope-picker-list" aria-label="Filter clients" />
+      </div>
+      <div id="scope-picker-list" class="scope-list">
+        {% for c in all_clients %}
+        <a href="/settings?scope=client&amp;target={{ c.id }}" class="scope-list-item {% if scope_name == c.name %}active{% endif %}">
+          <div style="min-width:0">
+            <div style="font-weight:600">{{ c.name }}{% if c.has_overrides %}*{% endif %}</div>
+            <div class="faint" style="font-size:11.5px">{{ c.group }}</div>
+          </div>
+          {% if c.has_overrides %}
+            <span class="badge badge-warn">Override</span>
+          {% else %}
+            <span class="badge badge-neutral">Inherited</span>
+          {% endif %}
+        </a>
+        {% endfor %}
+        <div class="list-empty muted" style="display:none;padding:18px;text-align:center;font-size:12.5px">No matching clients.</div>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Right Detail Pane: Selected Group or Client Settings -->
   <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
     {% if let Some(grp) = selected_group %}
     <div class="card">
       <div class="card-header">
         <h2 class="card-title">Group Membership · {{ grp.name }}</h2>
-        <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Delete group {{ grp.name }}">Delete</button>
+        <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Delete group {{ grp.name }}">Delete Group</button>
       </div>
-      <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
+      <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
         <p class="muted" style="margin:0;font-size:12.5px">{{ grp.description }}</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           {% if grp.members.is_empty() %}
@@ -132,53 +145,67 @@
     </div>
     {% endif %}
 
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">Groups ({{ groups.len() }})</h2>
-        <button type="button" class="btn btn-sm" data-toast="Mock: Create new client group">+ New</button>
-      </div>
-      <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
-        {% for g in groups %}
-        <a
-          href="/settings?scope=group&amp;target={{ g.name }}"
-          style="display:block;padding:11px 12px;border:1px solid {% if active_scope == "group" && scope_name == g.name %}var(--accent){% else %}var(--border){% endif %};border-radius:var(--radius-sm);background:{% if active_scope == "group" && scope_name == g.name %}var(--accent-soft){% else %}var(--bg-subtle){% endif %}"
-        >
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span style="font-weight:600">{{ g.name }}</span>
-            <span class="badge badge-neutral mono">{{ g.overrides_count }} overrides</span>
-          </div>
-          <div class="muted" style="font-size:12px;margin-top:4px">{{ g.members.len() }} clients · Configure group policy →</div>
-        </a>
-        {% endfor %}
-      </div>
-    </div>
+    <form id="settings-form" method="post" action="/settings" style="min-width:0">
+      <input type="hidden" name="_scope" value="{{ active_scope }}" />
+      <input type="hidden" name="_target" value="{{ scope_target }}" />
+      <div id="settings-list" class="card">
+        <div class="card-header">
+          <h2 class="card-title">
+            {% if active_scope == "group" %}
+              Group Policy Overrides · {{ scope_name }}
+            {% else %}
+              Client Policy Overrides · {{ scope_name }}
+            {% endif %}
+          </h2>
+          <span class="muted" style="font-size:12px">Click <strong>Override</strong> on any inherited field to customize</span>
+        </div>
 
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">Individual Clients ({{ all_clients.len() }})</h2>
+        {% for sec in setting_sections %}
+        <div class="setting-section">
+          <div class="setting-section-header">{{ sec.name }}</div>
+          {% for f in sec.fields %}
+          <div
+            class="setting-row"
+            data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
+            data-scope-name="{{ scope_name }}"
+            data-inherited-label="{{ f.inherited_label }}"
+            data-inherited-value="{{ f.inherited_value }}"
+          >
+            <div>
+              <label for="set-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span>{{ f.label }}</span>
+                <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
+              </label>
+              <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+              <div style="margin-top:8px">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  data-override-toggle
+                  aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
+                >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
+              </div>
+            </div>
+            <div>
+              {% if f.kind == "list" %}
+                <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
+              {% else if f.kind == "bool" %}
+                <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+                  <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} /> Enabled
+                </label>
+              {% else %}
+                <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endfor %}
+
+        <div class="settings-empty muted" style="display:none;padding:24px;text-align:center">No settings match your search.</div>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <tbody>
-            {% for c in all_clients %}
-            <tr class="clickable-row {% if active_scope == "client" && scope_name == c.name %}row-selected{% endif %}" data-href="/settings?scope=client&amp;target={{ c.id }}">
-              <td>
-                <a href="/settings?scope=client&amp;target={{ c.id }}" class="cell-link">{{ c.name }}{% if c.has_overrides %}*{% endif %}</a>
-                <div class="faint" style="font-size:11.5px">{{ c.group }}</div>
-              </td>
-              <td style="text-align:right">
-                {% if c.has_overrides %}
-                  <span class="badge badge-warn">Has overrides</span>
-                {% else %}
-                  <span class="badge badge-neutral">Inherited</span>
-                {% endif %}
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    </form>
   </div>
 </div>
+{% endif %}
 {% endblock %}
