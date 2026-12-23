@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block title %}{{ client.name }}{% endblock %}
+{% block crumb %}Clients / {{ client.name }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span class="dot {% if client.online %}dot-ok{% else %}dot-muted{% endif %}"></span>
+      <h1 class="page-title">{{ client.name }}</h1>
+      <span class="badge badge-neutral">{{ client.group }}</span>
+      {% if client.has_overrides %}<span class="badge badge-warn">Custom Overrides</span>{% endif %}
+    </div>
+    <p class="page-subtitle mono" style="margin-top:4px">{{ client.os_version }} · v{{ client.client_version }} · {{ client.ip }} · Last seen {{ client.last_seen }}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn" onclick="showToast('Mock: Triggered full file backup for {{ client.name }}')">Full File Backup</button>
+    <button class="btn btn-primary" onclick="showToast('Mock: Triggered incremental file backup for {{ client.name }}')">Incremental Backup</button>
+  </div>
+</div>
+
+<!-- Unified Client Sub-Tabs -->
+<div class="tabs">
+  <a href="/clients/{{ client.id }}?tab=overview" class="tab {% if active_tab == "overview" %}active{% endif %}">Overview</a>
+  <a href="/clients/{{ client.id }}?tab=backups" class="tab {% if active_tab == "backups" %}active{% endif %}">Backups &amp; Restore ({{ client_snapshots.len() }})</a>
+  <a href="/clients/{{ client.id }}?tab=activities" class="tab {% if active_tab == "activities" %}active{% endif %}">Activities ({{ client_activities.len() }})</a>
+  <a href="/clients/{{ client.id }}?tab=logs" class="tab {% if active_tab == "logs" %}active{% endif %}">Logs ({{ client_logs.len() }})</a>
+  <a href="/clients/{{ client.id }}?tab=settings" class="tab {% if active_tab == "settings" %}active{% endif %}">Settings &amp; Overrides</a>
+</div>
+
+{% if active_tab == "overview" %}
+<div class="kpi-grid">
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>Backup Health</span><span class="dot dot-ok"></span></div>
+    <div class="kpi-value">OK</div>
+    <div class="kpi-meta">Last file backup: {{ client.last_file_backup }}</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>Storage Footprint</span><span class="mono">{{ client.storage_pct }}%</span></div>
+    <div class="kpi-value">{{ client.storage_human }}</div>
+    <div class="kpi-meta">{{ client_snapshots.len() }} retained snapshots</div>
+  </div>
+  <div class="card kpi-card">
+    <div class="kpi-label"><span>Image Backups</span></div>
+    <div class="kpi-value muted" style="font-size:18px">Disabled</div>
+    <div class="kpi-meta">Inherited from Server policy</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Latest Snapshots</h2>
+      <a href="/clients/{{ client.id }}?tab=backups" class="muted" style="font-size:12px">Browse files →</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Time</th><th>Type</th><th style="text-align:right">Size</th><th></th></tr></thead>
+        <tbody>
+          {% for s in client_snapshots %}
+          <tr>
+            <td class="mono">{{ s.backup_time }}</td>
+            <td>{% if s.incremental %}<span class="badge badge-neutral">Incremental</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
+            <td class="mono" style="text-align:right">{{ s.size_human }}</td>
+            <td style="text-align:right"><a href="/clients/{{ client.id }}?tab=backups&backup={{ s.id }}" class="btn btn-sm">Browse</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Recent Client Logs</h2>
+      <a href="/clients/{{ client.id }}?tab=logs" class="muted" style="font-size:12px">All logs →</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Time</th><th>Action</th><th style="text-align:right">Issues</th></tr></thead>
+        <tbody>
+          {% for l in client_logs %}
+          <tr>
+            <td class="mono">{{ l.backup_time }}</td>
+            <td>{{ l.action }}</td>
+            <td style="text-align:right">
+              {% if l.errors > 0 %}<span class="badge badge-err mono">{{ l.errors }} err</span>{% endif %}
+              {% if l.warnings > 0 %}<span class="badge badge-warn mono">{{ l.warnings }} warn</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else if active_tab == "backups" %}
+<div class="grid-main-side">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">
+        File Browser
+        {% if selected_backup_id > 0 %}
+          <span class="badge badge-accent mono">Snapshot #{{ selected_backup_id }}</span>
+        {% endif %}
+      </h2>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm" onclick="showToast('Mock: Streaming folder ZIP download')">Download ZIP</button>
+        <button class="btn btn-sm btn-primary" onclick="showToast('Mock: Restore folder queued on {{ client.name }}')">Restore Folder</button>
+      </div>
+    </div>
+    <div style="padding:9px 16px;border-bottom:1px solid var(--border);background:var(--bg-subtle);display:flex;align-items:center;gap:6px;font-size:12.5px" class="mono">
+      <a href="/clients/{{ client.id }}?tab=backups&backup={{ selected_backup_id }}" style="color:var(--accent)">/</a>
+      {% if !current_path.is_empty() %}
+        <span class="faint">›</span>
+        <span>{{ current_path }}</span>
+      {% endif %}
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Last Modified</th><th style="text-align:right">Action</th></tr></thead>
+        <tbody>
+          {% for f in files %}
+          <tr>
+            <td class="mono">
+              {% if f.is_dir %}
+                <a href="/clients/{{ client.id }}?tab=backups&backup={{ selected_backup_id }}&path={{ f.path }}" class="cell-link">📁 {{ f.name }}</a>
+              {% else %}
+                <span>📄 {{ f.name }}</span>
+              {% endif %}
+            </td>
+            <td class="mono muted" style="text-align:right">{{ f.size_human }}</td>
+            <td class="mono muted" style="font-size:12px">{{ f.modified }}</td>
+            <td style="text-align:right;white-space:nowrap">
+              {% if f.is_dir %}
+                <a href="/clients/{{ client.id }}?tab=backups&backup={{ selected_backup_id }}&path={{ f.path }}" class="btn btn-sm">Open</a>
+              {% else %}
+                <button class="btn btn-sm" onclick="showToast('Mock: Downloading {{ f.name }}')">Download</button>
+                <button class="btn btn-sm" onclick="showToast('Mock: Restoring {{ f.name }} to {{ client.name }}')">Restore</button>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">File Snapshots</h2></div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Backup Time</th><th>Type</th><th style="text-align:right">Size</th></tr></thead>
+        <tbody>
+          {% for s in client_snapshots %}
+          <tr {% if selected_backup_id == s.id %}style="background:var(--accent-soft)"{% endif %}>
+            <td>
+              <a href="/clients/{{ client.id }}?tab=backups&backup={{ s.id }}" class="cell-link mono">{{ s.backup_time }}</a>
+              <div class="faint mono" style="font-size:11px">ID #{{ s.id }}{% if s.archived %} · Archived{% endif %}</div>
+            </td>
+            <td>{% if s.incremental %}<span class="badge badge-neutral">Incr</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
+            <td class="mono" style="text-align:right">{{ s.size_human }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else if active_tab == "activities" %}
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Activity History for {{ client.name }}</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>ID</th><th>Action</th><th>Details</th><th>Started</th><th>Duration</th><th style="text-align:right">Storage Delta</th></tr></thead>
+      <tbody>
+        {% for a in client_activities %}
+        <tr>
+          <td class="mono muted">#{{ a.id }}</td>
+          <td>{{ a.action }}</td>
+          <td class="muted">{{ a.details }}</td>
+          <td class="mono">{{ a.started_at }}</td>
+          <td class="mono">{{ a.duration }}</td>
+          <td class="mono" style="text-align:right">{{ a.storage_delta }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% else if active_tab == "logs" %}
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Logs for {{ client.name }}</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Time</th><th>Action</th><th>Errors</th><th>Warnings</th><th style="text-align:right">Inspect</th></tr></thead>
+      <tbody>
+        {% for l in client_logs %}
+        <tr>
+          <td class="mono">{{ l.backup_time }}</td>
+          <td>{{ l.action }}</td>
+          <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
+          <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>
+          <td style="text-align:right"><a href="/logs" class="btn btn-sm">View Log</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% else %}
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Effective Settings &amp; 3-Tier Inheritance</h2>
+    <span class="muted" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
+  </div>
+  {% for f in settings %}
+  <div class="setting-row">
+    <div>
+      <div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span>{{ f.label }}</span>
+        {% if f.source == "client" %}
+          <span class="badge badge-warn">{{ f.source_label }}</span>
+        {% else if f.source == "group" %}
+          <span class="badge badge-info">{{ f.source_label }}</span>
+        {% else %}
+          <span class="badge badge-neutral">{{ f.source_label }}</span>
+        {% endif %}
+      </div>
+      <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+    </div>
+    <div>
+      {% if f.kind == "list" %}
+        <textarea class="textarea">{{ f.value }}</textarea>
+      {% else if f.kind == "bool" %}
+        <label style="display:inline-flex;align-items:center;gap:8px"><input type="checkbox" checked /> Enabled</label>
+      {% else %}
+        <input class="input mono" style="width:100%" value="{{ f.value }}" />
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

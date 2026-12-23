@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Logs{% endblock %}
+{% block crumb %}Logs &amp; Diagnostics{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Logs</h1>
+    <p class="page-subtitle">Filterable backup logs with inline terminal inspector.</p>
+  </div>
+  <input type="search" class="input" placeholder="Search logs…" data-filter-table="logs-table" style="min-width:220px" />
+</div>
+
+<div class="grid-main-side">
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Historical Runs</h2></div>
+    <div class="table-wrap">
+      <table id="logs-table" class="data-table">
+        <thead><tr><th>Client</th><th>Backup Time</th><th>Action</th><th>Errors</th><th>Warnings</th></tr></thead>
+        <tbody>
+          {% for l in logs %}
+          <tr>
+            <td><a href="/clients/{{ l.client_id }}" class="cell-link">{{ l.client_name }}</a></td>
+            <td class="mono muted">{{ l.backup_time }}</td>
+            <td>{{ l.action }}</td>
+            <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
+            <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Log Inspector · Charon (23/12/26 12:36)</h2>
+      <span class="badge badge-err mono">3 err · 2 warn</span>
+    </div>
+    <div class="log-box">
+      {% for line in log_lines %}
+      <div class="log-row lvl-{{ line.level }}">
+        <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center;font-size:10.5px">{{ line.level }}</span>
+        <span class="faint">{{ line.time }}</span>
+        <span style="word-break:break-word">{{ line.message }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

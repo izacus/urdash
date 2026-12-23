@@ -1,0 +1,133 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Client {
+    pub id: u64,
+    pub name: String,
+    pub group: String,
+    pub online: bool,
+    pub status_code: String, // "ok", "incr_file", "offline", "warn"
+    pub last_seen: String,
+    pub last_file_backup: String,
+    pub file_ok: bool,
+    pub image_disabled: bool,
+    pub ip: String,
+    pub client_version: String,
+    pub os_simple: String,
+    pub os_version: String,
+    pub has_overrides: bool,
+    pub storage_bytes: u64,
+    pub storage_human: String,
+    pub storage_pct: f64,
+    pub active_progress: Option<u8>,
+    pub active_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveJob {
+    pub id: u64,
+    pub client_id: u64,
+    pub client_name: String,
+    pub action: String,
+    pub details: String,
+    pub percent: u8,
+    pub done_human: String,
+    pub total_human: String,
+    pub eta: String,
+    pub speed: String,
+    pub queue_files: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityItem {
+    pub id: u64,
+    pub client_id: u64,
+    pub client_name: String,
+    pub action: String,
+    pub details: String,
+    pub started_at: String,
+    pub duration: String,
+    pub storage_delta: String,
+    pub is_deletion: bool,
+    pub is_restore: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupSnapshot {
+    pub id: u64,
+    pub client_id: u64,
+    pub backup_time: String,
+    pub incremental: bool,
+    pub size_human: String,
+    pub archived: bool,
+    pub can_delete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_human: String,
+    pub created: String,
+    pub modified: String,
+    pub accessed: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogSummary {
+    pub id: u64,
+    pub client_id: u64,
+    pub client_name: String,
+    pub backup_time: String,
+    pub errors: u32,
+    pub warnings: u32,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LogLine {
+    pub level: String, // "Info", "Warning", "Error"
+    pub time: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoragePoint {
+    pub label: String,
+    pub gb: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub name: String,
+    pub members: Vec<String>,
+    pub description: String,
+    pub overrides_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingField {
+    pub key: String,
+    pub label: String,
+    pub category: String,
+    pub value: String,
+    pub source: String, // "server", "group", "client", "client_local"
+    pub source_label: String,
+    pub help: String,
+    pub kind: String, // "text", "bool", "list", "schedule"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerOverview {
+    pub server_version: String,
+    pub server_host: String,
+    pub storage_path: String,
+    pub quota_human: String,
+    pub used_human: String,
+    pub used_pct: f64,
+    pub max_concurrent: u32,
+    pub cleanup_window: String,
+    pub image_backups_disabled: bool,
+    pub mock_mode: bool,
+}

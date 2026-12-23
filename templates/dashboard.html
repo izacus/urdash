@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block crumb %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Fleet Overview</h1>
+    <p class="page-subtitle">UrBackup {{ overview.server_version }} · Storage at <span class="mono">{{ overview.storage_path }}</span> · Image backups disabled</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    <a href="/clients" class="btn">View all clients</a>
+    <button class="btn btn-primary" onclick="showToast('Mock: Triggered incremental backup for online clients')">Run fleet incremental</button>
+  </div>
+</div>
+
+<!-- KPI Row -->
+<div class="kpi-grid">
+  <div class="card kpi-card">
+    <div class="kpi-label">
+      <span>Online Clients</span>
+      <span class="dot dot-ok"></span>
+    </div>
+    <div class="kpi-value">{{ online_count }} <span class="muted" style="font-size:15px">/ {{ clients_count }}</span></div>
+    <div class="kpi-meta">Tartarus offline since 14:14</div>
+  </div>
+
+  <div class="card kpi-card">
+    <div class="kpi-label">
+      <span>Active Jobs</span>
+      <span class="dot dot-accent"></span>
+    </div>
+    <div class="kpi-value">{{ active_jobs_count }} <span class="muted" style="font-size:15px">/ {{ overview.max_concurrent }} max</span></div>
+    <div class="kpi-meta">Charon · Incremental 11% (1.8 Mbit/s)</div>
+  </div>
+
+  <div class="card kpi-card">
+    <div class="kpi-label">
+      <span>Storage Used</span>
+      <span class="mono" style="font-size:11.5px">{{ overview.used_pct }}%</span>
+    </div>
+    <div class="kpi-value">{{ overview.used_human }}</div>
+    <div class="progress-track" style="margin-top:4px"><div class="progress-fill" style="width:{{ overview.used_pct }}%"></div></div>
+    <div class="kpi-meta">Soft quota {{ overview.quota_human }}</div>
+  </div>
+
+  <div class="card kpi-card">
+    <div class="kpi-label">
+      <span>Log Alerts (7d)</span>
+      <span class="dot dot-warn"></span>
+    </div>
+    <div class="kpi-value">{{ recent_errors_count }} <span class="muted" style="font-size:15px">errors</span></div>
+    <div class="kpi-meta"><a href="/logs" style="color:var(--accent)">Inspect Charon &amp; Tartarus logs →</a></div>
+  </div>
+</div>
+
+<div class="grid-main-side">
+  <!-- Left Column -->
+  <div style="display:flex;flex-direction:column;gap:14px">
+    {% if !active_jobs.is_empty() %}
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title"><span class="dot dot-accent"></span> Live Activity</h2>
+        <a href="/activities" class="muted" style="font-size:12px">All activities →</a>
+      </div>
+      {% for job in active_jobs %}
+      <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <a href="/clients/{{ job.client_id }}" class="cell-link" style="font-size:14.5px">{{ job.client_name }}</a>
+            <span class="muted" style="margin-left:8px">{{ job.action }}</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="badge badge-accent mono">{{ job.percent }}%</span>
+            <button class="btn btn-sm btn-danger" onclick="showToast('Mock: Stop requested for {{ job.client_name }}')">Stop</button>
+          </div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
+        <div class="mono muted" style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px">
+          <span>{{ job.done_human }} / {{ job.total_human }}</span>
+          <span>Speed: {{ job.speed }}</span>
+          <span>ETA: {{ job.eta }}</span>
+          <span>Queue: {{ job.queue_files }} file</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Fleet Status</h2>
+        <a href="/clients" class="muted" style="font-size:12px">Manage clients →</a>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th>Group</th>
+              <th>Status</th>
+              <th>Last File Backup</th>
+              <th style="text-align:right">Storage</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in clients %}
+            <tr>
+              <td>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}"></span>
+                  <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
+                  {% if c.has_overrides %}<span class="badge badge-neutral" title="Has client-level settings overrides">override</span>{% endif %}
+                </div>
+                <div class="faint" style="font-size:11.5px;margin-left:16px">{{ c.os_simple }} · v{{ c.client_version }}</div>
+              </td>
+              <td><span class="badge badge-neutral">{{ c.group }}</span></td>
+              <td>
+                {% if let Some(lbl) = c.active_label %}
+                  <span class="badge badge-accent">{{ lbl }}</span>
+                {% else if c.online %}
+                  <span class="badge badge-ok">Healthy</span>
+                {% else %}
+                  <span class="badge badge-neutral">Offline</span>
+                {% endif %}
+              </td>
+              <td class="mono muted" style="font-size:12.5px">{{ c.last_file_backup }}</td>
+              <td class="mono" style="text-align:right">{{ c.storage_human }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column -->
+  <div style="display:flex;flex-direction:column;gap:14px">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Storage Trend (14d)</h2>
+        <a href="/storage" class="muted" style="font-size:12px">Details →</a>
+      </div>
+      <div class="card-pad">
+        {{ storage_svg|safe }}
+        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:11.5px;margin-top:6px">
+          <span>Dec 10 · 129.0 GB</span>
+          <span>Dec 23 · 149.3 GB</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Recent Activities</h2>
+        <a href="/activities" class="muted" style="font-size:12px">History →</a>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            {% for a in recent_activities %}
+            <tr>
+              <td>
+                <a href="/clients/{{ a.client_id }}" class="cell-link">{{ a.client_name }}</a>
+                <div class="muted" style="font-size:12px">{{ a.action }}</div>
+              </td>
+              <td class="mono" style="text-align:right;font-size:12px">
+                <div class="{% if a.is_deletion %}badge badge-ok{% else if a.is_restore %}badge badge-info{% else %}muted{% endif %}">{{ a.storage_delta }}</div>
+                <div class="faint" style="font-size:11px;margin-top:2px">{{ a.started_at }}</div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

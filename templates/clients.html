@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Clients{% endblock %}
+{% block crumb %}Clients Hub{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Clients</h1>
+    <p class="page-subtitle">Unified fleet view — click any client to open its Backups, Activities, Logs, and Overrides.</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <input type="search" class="input" placeholder="Filter clients, group, OS, IP…" data-filter-table="clients-table" style="min-width:230px" />
+    <button class="btn btn-primary" onclick="showToast('Mock: Add Client wizard (Internet / Passive / Installer)')">+ Add Client</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table id="clients-table" class="data-table">
+      <thead>
+        <tr>
+          <th>Client</th>
+          <th>Group</th>
+          <th>Online / Last Seen</th>
+          <th>Last File Backup</th>
+          <th>OS &amp; Version</th>
+          <th style="text-align:right">Storage</th>
+          <th style="text-align:right">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in clients %}
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}"></span>
+              <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
+              {% if c.has_overrides %}<span class="badge badge-neutral" title="Has client-specific settings overrides">* override</span>{% endif %}
+            </div>
+            <div class="mono faint" style="font-size:11.5px;margin-left:16px">{{ c.ip }}</div>
+          </td>
+          <td><span class="badge badge-neutral">{{ c.group }}</span></td>
+          <td>
+            {% if c.online %}
+              <span class="badge badge-ok">Online</span>
+            {% else %}
+              <span class="badge badge-neutral">Offline</span>
+            {% endif %}
+            <div class="mono faint" style="font-size:11.5px;margin-top:3px">{{ c.last_seen }}</div>
+          </td>
+          <td>
+            {% if let Some(lbl) = c.active_label %}
+              <span class="badge badge-accent">{{ lbl }}</span>
+            {% else %}
+              <span class="badge badge-ok">Ok</span>
+            {% endif %}
+            <div class="mono muted" style="font-size:11.5px;margin-top:3px">{{ c.last_file_backup }}</div>
+          </td>
+          <td>
+            <div style="font-size:12.5px">{{ c.os_version }}</div>
+            <div class="mono faint" style="font-size:11.5px">Client v{{ c.client_version }}</div>
+          </td>
+          <td class="mono" style="text-align:right">
+            <div>{{ c.storage_human }}</div>
+            <div class="faint" style="font-size:11.5px">{{ c.storage_pct }}%</div>
+          </td>
+          <td style="text-align:right;white-space:nowrap">
+            <button class="btn btn-sm" onclick="showToast('Mock: Started incremental file backup on {{ c.name }}')">Incr</button>
+            <a href="/clients/{{ c.id }}" class="btn btn-sm btn-primary">Open</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

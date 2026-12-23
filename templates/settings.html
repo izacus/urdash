@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block crumb %}Settings &amp; Policies{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Settings</h1>
+    <p class="page-subtitle">Unified policies with explicit 3-tier inheritance (<span class="mono">Server → Group → Client</span>) and structured editors.</p>
+  </div>
+  <button class="btn btn-primary" onclick="showToast('Mock: Saved settings changes')">Save Changes</button>
+</div>
+
+<div class="grid-main-side">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Server &amp; Backup Policies</h2>
+      <span class="badge badge-neutral">Scope: Server Defaults</span>
+    </div>
+    {% for f in settings %}
+    <div class="setting-row">
+      <div>
+        <div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span>{{ f.label }}</span>
+          <span class="badge {% if f.source == "client" %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
+        </div>
+        <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+      </div>
+      <div>
+        {% if f.kind == "list" %}
+          <textarea class="textarea">{{ f.value }}</textarea>
+        {% else if f.kind == "bool" %}
+          <label style="display:inline-flex;align-items:center;gap:8px"><input type="checkbox" checked /> Enabled</label>
+        {% else %}
+          <input class="input mono" style="width:100%" value="{{ f.value }}" />
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Groups ({{ groups.len() }})</h2>
+      <button class="btn btn-sm" onclick="showToast('Mock: Create new group')">+ New</button>
+    </div>
+    <div class="card-pad" style="display:flex;flex-direction:column;gap:12px">
+      {% for g in groups %}
+      <div style="padding:12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-subtle)">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-weight:600">{{ g.name }}</span>
+          <span class="badge badge-neutral mono">{{ g.overrides_count }} overrides</span>
+        </div>
+        <p class="muted" style="font-size:12.5px;margin:4px 0 8px">{{ g.description }}</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          {% if g.members.is_empty() %}
+            <span class="faint" style="font-size:12px">No assigned clients</span>
+          {% else %}
+            {% for m in g.members %}
+              <span class="badge badge-accent">{{ m }}</span>
+            {% endfor %}
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

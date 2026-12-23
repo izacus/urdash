@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}UrUI{% endblock %} · UrBackup</title>
+  <script>
+    (function(){
+      var t = localStorage.getItem("urui-theme") || "auto";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/css/vantage.css" />
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <aside class="sidebar">
+      <a href="/" class="brand">
+        <div class="brand-mark">Ur</div>
+        <div class="brand-text">
+          <span class="brand-name">UrUI</span>
+          <span class="brand-sub mono">{{ overview.server_host }}</span>
+        </div>
+      </a>
+
+      <div class="nav-group-label">Monitor</div>
+      <nav class="nav-list">
+        <a href="/" class="nav-item {% if active_nav == "dashboard" %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span class="nav-label">Dashboard</span>
+        </a>
+        <a href="/clients" class="nav-item {% if active_nav == "clients" %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          <span class="nav-label">Clients</span>
+          <span class="nav-badge">{{ clients_count }}</span>
+        </a>
+        <a href="/activities" class="nav-item {% if active_nav == "activities" %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span class="nav-label">Activities</span>
+          {% if active_jobs_count > 0 %}
+          <span class="nav-badge">{{ active_jobs_count }}</span>
+          {% endif %}
+        </a>
+        <a href="/logs" class="nav-item {% if active_nav == "logs" %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+          <span class="nav-label">Logs</span>
+        </a>
+        <a href="/storage" class="nav-item {% if active_nav == "storage" %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
+          <span class="nav-label">Storage</span>
+        </a>
+      </nav>
+
+      <div class="nav-group-label">Configure</div>
+      <nav class="nav-list">
+        <a href="/settings" class="nav-item {% if active_nav == "settings" %}active{% endif %}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+          <span class="nav-label">Settings</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="server-pill" title="UrBackup Server {{ overview.server_version }}">
+          <span class="dot dot-ok"></span>
+          <span class="server-pill-text mono" style="font-size:11.5px">v{{ overview.server_version }}</span>
+          {% if overview.mock_mode %}
+          <span class="server-pill-text badge badge-warn" style="margin-left:auto;font-size:10px;padding:1px 6px">MOCK</span>
+          {% endif %}
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn" onclick="toggleSidebar()" title="Toggle sidebar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+          <span class="page-crumb">{% block crumb %}Overview{% endblock %}</span>
+        </div>
+
+        <div class="topbar-right">
+          <button class="cmd-trigger" onclick="openCmd()">
+            <span>Quick jump…</span>
+            <span class="kbd">Ctrl K</span>
+          </button>
+
+          {% if active_jobs_count > 0 %}
+          <a href="/activities" class="badge badge-accent" style="height:28px;padding:0 10px">
+            <span class="dot dot-accent"></span>
+            <span class="mono">{{ active_jobs_count }} active</span>
+          </a>
+          {% endif %}
+
+          <button class="icon-btn" onclick="cycleTheme()" title="Switch Light / Dark / Auto">
+            <span id="theme-label">Auto</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div id="cmd-backdrop" class="cmd-backdrop" onclick="if(event.target===this) closeCmd()">
+    <div class="cmd-modal">
+      <input id="cmd-input" class="cmd-input" type="text" placeholder="Jump to client, view, or setting…" autocomplete="off" />
+      <div id="cmd-results" class="cmd-results"></div>
+    </div>
+  </div>
+
+  <div id="urui-toast" class="toast"></div>
+</body>
+</html>

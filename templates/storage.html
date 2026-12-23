@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Storage{% endblock %}
+{% block crumb %}Storage Telemetry{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Storage</h1>
+    <p class="page-subtitle">Global usage trend and per-client allocation at <span class="mono">{{ overview.storage_path }}</span>.</p>
+  </div>
+  <button class="btn" onclick="showToast('Mock: Recalculating storage statistics…')">Recalculate Statistics</button>
+</div>
+
+<div class="grid-main-side">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Total Storage Usage (14 Days)</h2>
+      <span class="badge badge-accent mono">{{ overview.used_human }} / {{ overview.quota_human }}</span>
+    </div>
+    <div class="card-pad">
+      {{ storage_svg|safe }}
+      <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px">
+        <span>Dec 10 · 129.0 GB</span>
+        <span>Min Dec 12 · 126.7 GB</span>
+        <span>Dec 23 · 149.3 GB</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Allocation by Client</h2></div>
+    <div class="card-pad" style="display:flex;flex-direction:column;gap:14px">
+      {% for c in clients %}
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:5px">
+          <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
+          <span class="mono">{{ c.storage_human }} <span class="muted">({{ c.storage_pct }}%)</span></span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:{{ c.storage_pct }}%"></div></div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Backup Statistics</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Client</th><th>Group</th><th style="text-align:right">Images</th><th style="text-align:right">Files</th><th style="text-align:right">Total</th><th style="text-align:right">Share</th></tr></thead>
+      <tbody>
+        {% for c in clients %}
+        <tr>
+          <td><a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a></td>
+          <td><span class="badge badge-neutral">{{ c.group }}</span></td>
+          <td class="mono faint" style="text-align:right">0 B</td>
+          <td class="mono" style="text-align:right">{{ c.storage_human }}</td>
+          <td class="mono" style="text-align:right;font-weight:600">{{ c.storage_human }}</td>
+          <td class="mono muted" style="text-align:right">{{ c.storage_pct }}%</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
