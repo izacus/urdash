@@ -4,12 +4,13 @@ mod mock;
 mod models;
 #[allow(dead_code)]
 mod session;
+mod tls;
 
 use api::{create_client_with_options, ClientOptions, ServerApiVersion, SettingsScope, UrBackupApi};
 use askama::Template;
 use axum::{
     extract::{Form, Path, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -20,16 +21,18 @@ use models::*;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use session::{
-    clear_session_cookie_header, extract_cookie, set_session_cookie_header, SessionStore,
-    COOKIE_NAME,
+    clear_session_cookie_header, extract_cookie, is_request_https, set_session_cookie_header,
+    SessionStore, COOKIE_NAME, DEFAULT_IDLE_TTL_SECS,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 struct AppState {
     mock: MockStore,
     api: Option<Arc<dyn UrBackupApi>>,
     sessions: SessionStore,
+    server_tls: bool,
 }
 
 impl AppState {
@@ -38,14 +41,20 @@ impl AppState {
             mock: MockStore::from_backup_virag_si(),
             api: None,
             sessions: SessionStore::new(),
+            server_tls: false,
         }
     }
 
-    fn with_live_api(api: Arc<dyn UrBackupApi>) -> Self {
+    fn configure(
+        api: Option<Arc<dyn UrBackupApi>>,
+        idle_ttl_secs: u64,
+        server_tls: bool,
+    ) -> Self {
         Self {
             mock: MockStore::from_backup_virag_si(),
-            api: Some(api),
-            sessions: SessionStore::new(),
+            api,
+            sessions: SessionStore::with_idle_ttl(Duration::from_secs(idle_ttl_secs)),
+            server_tls,
         }
     }
 }
@@ -69,6 +78,18 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
 }
 
 async fn security_headers(req: Request, next: Next) -> Response {
+    // Reject cross-site state-changing requests (CSRF defense-in-depth alongside SameSite=Lax)
+    if req.method() == Method::POST
+        && req
+            .headers()
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.eq_ignore_ascii_case("cross-site"))
+            .unwrap_or(false)
+    {
+        return (StatusCode::FORBIDDEN, "Cross-site POST rejected").into_response();
+    }
+
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
     headers.insert(
@@ -851,13 +872,31 @@ async fn settings_post(
         return Redirect::to(&format!("{redirect_base}mock")).into_response();
     };
 
-    let Some(session) = extract_cookie(&headers, COOKIE_NAME).and_then(|cid| state.sessions.get(&cid)) else {
+    let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
+        return Redirect::to(&format!("{redirect_base}auth")).into_response();
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
         return Redirect::to(&format!("{redirect_base}auth")).into_response();
     };
 
+    let secure = is_request_https(&headers, state.server_tls);
     match api.save_settings(&session.ses, &scope, &form).await {
-        Ok(()) => Redirect::to(&format!("{redirect_base}ok")).into_response(),
-        Err(api::ApiError::SessionExpired) => Redirect::to("/login").into_response(),
+        Ok(()) => {
+            let mut res = Redirect::to(&format!("{redirect_base}ok")).into_response();
+            // Refresh sliding cookie Max-Age to mirror UrBackup's active session window
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                set_session_cookie_header(&cookie_id, state.sessions.idle_ttl_secs(), secure),
+            );
+            res
+        }
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            res
+        }
         Err(_) => Redirect::to(&format!("{redirect_base}err")).into_response(),
     }
 }
@@ -877,6 +916,7 @@ async fn login_get(State(state): State<Arc<AppState>>) -> Response {
 
 async fn login_post(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
     let Some(api) = &state.api else {
@@ -886,9 +926,12 @@ async fn login_post(
     match api.login(&form.username, &form.password).await {
         Ok(auth) => {
             let cookie_id = state.sessions.insert(auth);
+            let secure = is_request_https(&headers, state.server_tls);
             let mut res = Redirect::to("/").into_response();
-            res.headers_mut()
-                .insert(header::SET_COOKIE, set_session_cookie_header(&cookie_id));
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                set_session_cookie_header(&cookie_id, state.sessions.idle_ttl_secs(), secure),
+            );
             res
         }
         Err(err) => (
@@ -906,9 +949,10 @@ async fn logout_post(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     if let Some(cid) = extract_cookie(&headers, COOKIE_NAME) {
         state.sessions.remove(&cid);
     }
+    let secure = is_request_https(&headers, state.server_tls);
     let mut res = Redirect::to("/login").into_response();
     res.headers_mut()
-        .insert(header::SET_COOKIE, clear_session_cookie_header());
+        .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
     res
 }
 
@@ -994,7 +1038,14 @@ fn parse_env_bool(raw: Option<&str>) -> bool {
 
 #[tokio::main]
 async fn main() {
-    let state = match std::env::var("URBACKUP_URL") {
+    let server_tls = !parse_env_bool(std::env::var("URUI_TLS_DISABLE").ok().as_deref());
+    let idle_ttl_secs = std::env::var("URUI_SESSION_IDLE_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v >= 60)
+        .unwrap_or(DEFAULT_IDLE_TTL_SECS);
+
+    let live_api = match std::env::var("URBACKUP_URL") {
         Ok(url) if !url.trim().is_empty() => {
             let insecure_tls = parse_env_bool(std::env::var("URBACKUP_INSECURE_TLS").ok().as_deref());
             if insecure_tls {
@@ -1012,10 +1063,12 @@ async fn main() {
                 api.version().as_str(),
                 api.base_url()
             );
-            Arc::new(AppState::with_live_api(api))
+            Some(api)
         }
-        _ => Arc::new(AppState::mock_only()),
+        _ => None,
     };
+
+    let state = Arc::new(AppState::configure(live_api, idle_ttl_secs, server_tls));
     let app = build_app(state);
 
     let bind_addr = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
@@ -1026,10 +1079,32 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    println!("UrUI listening on http://{bind_addr}");
-    if let Err(err) = axum::serve(listener, app).await {
-        eprintln!("Server error: {err}");
-        std::process::exit(1);
+
+    if server_tls {
+        let extra_hosts: Vec<String> = std::env::var("URUI_TLS_HOSTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let acceptor = match tls::build_self_signed_acceptor(&extra_hosts) {
+            Ok(a) => a,
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        };
+        println!("UrUI listening on https://{bind_addr} (self-signed TLS, session idle TTL {idle_ttl_secs}s)");
+        if let Err(err) = tls::serve_https(listener, app, acceptor).await {
+            eprintln!("HTTPS server error: {err}");
+            std::process::exit(1);
+        }
+    } else {
+        println!("UrUI listening on http://{bind_addr} (TLS disabled via URUI_TLS_DISABLE, session idle TTL {idle_ttl_secs}s)");
+        if let Err(err) = axum::serve(listener, app).await {
+            eprintln!("Server error: {err}");
+            std::process::exit(1);
+        }
     }
 }
 
