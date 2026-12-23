@@ -434,8 +434,142 @@ fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
     crumbs
 }
 
-async fn dashboard(State(state): State<Arc<AppState>>) -> Response {
-    let store = &state.mock;
+struct LiveContext {
+    store: MockStore,
+    live: Option<(Arc<dyn UrBackupApi>, String)>,
+}
+
+async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<LiveContext, Response> {
+    let Some(api) = &state.api else {
+        return Ok(LiveContext {
+            store: state.mock.clone(),
+            live: None,
+        });
+    };
+
+    let secure = is_request_https(headers, state.server_tls);
+    let Some(cookie_id) = extract_cookie(headers, COOKIE_NAME) else {
+        return Err(Redirect::to("/login").into_response());
+    };
+    let Some(session) = state.sessions.get(&cookie_id) else {
+        let mut res = Redirect::to("/login").into_response();
+        res.headers_mut()
+            .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+        return Err(res);
+    };
+
+    let (status_res, progress_res, usage_res, graph_res, logs_res) = tokio::join!(
+        api.status(&session.ses),
+        api.progress(&session.ses),
+        api.usage(&session.ses),
+        api.usage_graph(&session.ses, "day", None),
+        api.logs(&session.ses, None),
+    );
+
+    let status = match status_res {
+        Ok(s) => s,
+        Err(api::ApiError::SessionExpired) => {
+            state.sessions.remove(&cookie_id);
+            let mut res = Redirect::to("/login").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+            return Err(res);
+        }
+        Err(err) => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                format!("Upstream UrBackup error: {err}"),
+            )
+                .into_response());
+        }
+    };
+
+    let (active_jobs, activities) = progress_res.unwrap_or_default();
+    let usage_rows = usage_res.unwrap_or_default();
+    let storage_series_day = graph_res.unwrap_or_default();
+    let logs = logs_res.unwrap_or_default();
+
+    let total_bytes: u64 = usage_rows
+        .iter()
+        .map(|u| u.total_bytes.max(0) as u64)
+        .sum();
+    let total_gb = total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+
+    let mut clients = status.clients;
+    for c in &mut clients {
+        if let Some(u) = usage_rows.iter().find(|u| u.client_id == c.id) {
+            c.file_storage_bytes = u.file_bytes.max(0) as u64;
+            c.file_storage_human = api::v2_5::dto::format_bytes(u.file_bytes);
+            c.image_storage_bytes = u.image_bytes.max(0) as u64;
+            c.image_storage_human = api::v2_5::dto::format_bytes(u.image_bytes);
+            c.storage_bytes = u.total_bytes.max(0) as u64;
+            c.storage_human = api::v2_5::dto::format_bytes(u.total_bytes);
+            c.storage_pct = if total_bytes > 0 {
+                ((c.storage_bytes as f64 / total_bytes as f64) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+        }
+        if let Some(job) = active_jobs.iter().find(|j| j.client_id == c.id) {
+            c.active_progress = Some(job.percent);
+            c.active_label = Some(format!("{} · {}%", job.action, job.percent));
+        }
+        c.recent_errors = logs
+            .iter()
+            .filter(|l| l.client_id == c.id)
+            .map(|l| l.errors)
+            .sum();
+    }
+
+    let host = api
+        .base_url()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or("urbackup")
+        .to_string();
+
+    let all_images_disabled = !clients.is_empty() && clients.iter().all(|c| c.image_disabled);
+    let overview = ServerOverview {
+        server_version: api.version().as_str().into(),
+        server_host: host,
+        server_identity: status.server_identity,
+        server_pubkey_short: status.server_pubkey.chars().take(36).collect(),
+        storage_path: "/backups".into(),
+        quota_human: "Server quota".into(),
+        used_human: format!("{total_gb:.1} GB"),
+        used_pct: 0.0,
+        max_concurrent: 2,
+        cleanup_window: "Configured on server".into(),
+        image_backups_disabled: all_images_disabled,
+        mock_mode: false,
+    };
+
+    let store = MockStore {
+        overview,
+        clients,
+        active_jobs,
+        activities,
+        snapshots: Vec::new(),
+        logs,
+        storage_series_day,
+        groups: status.groups,
+        server_settings: state.mock.server_settings.clone(),
+    };
+
+    Ok(LiveContext {
+        store,
+        live: Some((api.clone(), session.ses)),
+    })
+}
+
+async fn dashboard(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     let problem_clients: Vec<&str> = store
         .clients
         .iter()
@@ -486,9 +620,14 @@ async fn dashboard(State(state): State<Arc<AppState>>) -> Response {
 
 async fn clients(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(q): Query<ClientsQuery>,
 ) -> Response {
-    let store = &state.mock;
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     let label = match q.btype.as_deref() {
         Some("incr_file") => "Incremental file backup",
         Some("full_file") => "Full file backup",
@@ -608,8 +747,12 @@ async fn clients_bulk_backup_post(
     .into_response()
 }
 
-async fn add_client(State(state): State<Arc<AppState>>) -> Response {
-    let store = &state.mock;
+async fn add_client(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     HtmlTemplate(AddClientTemplate {
         active_nav: "clients",
         overview: &store.overview,
@@ -622,10 +765,15 @@ async fn add_client(State(state): State<Arc<AppState>>) -> Response {
 
 async fn client_detail(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(id): Path<u64>,
     Query(q): Query<ClientDetailQuery>,
 ) -> Response {
-    let store = &state.mock;
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     let Some(client) = store.client_by_id(id) else {
         return (
             StatusCode::NOT_FOUND,
@@ -652,12 +800,16 @@ async fn client_detail(
     }
     .to_string();
 
-    let client_snapshots: Vec<BackupSnapshot> = store
-        .snapshots
-        .iter()
-        .filter(|s| s.client_id == id)
-        .cloned()
-        .collect();
+    let client_snapshots: Vec<BackupSnapshot> = if let Some((api, ses)) = &ctx.live {
+        api.client_backups(ses, id).await.unwrap_or_default()
+    } else {
+        store
+            .snapshots
+            .iter()
+            .filter(|s| s.client_id == id)
+            .cloned()
+            .collect()
+    };
     let client_activities: Vec<ActivityItem> = store
         .activities
         .iter()
@@ -708,7 +860,17 @@ async fn client_detail(
         _ => String::new(),
     };
     let breadcrumbs = build_breadcrumbs(&clean_path);
-    let files = store.files_for_client_path(client, &clean_path);
+    let files = if let Some((api, ses)) = &ctx.live {
+        if selected_backup_id > 0 {
+            api.browse_backup(ses, id, selected_backup_id, &clean_path)
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    } else {
+        store.files_for_client_path(client, &clean_path)
+    };
     let client_series = store.client_storage_series(client);
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
     let setting_sections = group_settings_by_category(store.effective_settings_for(client));
@@ -903,8 +1065,12 @@ async fn client_download_get(
         .into_response()
 }
 
-async fn activities(State(state): State<Arc<AppState>>) -> Response {
-    let store = &state.mock;
+async fn activities(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     HtmlTemplate(ActivitiesTemplate {
         active_nav: "activities",
         overview: &store.overview,
@@ -953,9 +1119,30 @@ fn resolve_log_inspector(store: &MockStore, q: &LogsQuery) -> (LogSummary, Strin
     (selected_log, active_level, log_lines)
 }
 
-async fn logs(State(state): State<Arc<AppState>>, Query(q): Query<LogsQuery>) -> Response {
-    let store = &state.mock;
-    let (selected_log, active_level, log_lines) = resolve_log_inspector(&store, &q);
+async fn logs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<LogsQuery>,
+) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
+    let (selected_log, active_level, mut log_lines) = resolve_log_inspector(store, &q);
+    if let Some((api, ses)) = &ctx.live {
+        if selected_log.id > 0 {
+            let live_lines = api.log_detail(ses, selected_log.id).await.unwrap_or_default();
+            log_lines = live_lines
+                .into_iter()
+                .filter(|line| match active_level.as_str() {
+                    "error" => line.level == "Error",
+                    "warn" => line.level == "Error" || line.level == "Warning",
+                    _ => true,
+                })
+                .collect();
+        }
+    }
 
     HtmlTemplate(LogsTemplate {
         active_nav: "logs",
@@ -970,9 +1157,30 @@ async fn logs(State(state): State<Arc<AppState>>, Query(q): Query<LogsQuery>) ->
     .into_response()
 }
 
-async fn logs_inspector(State(state): State<Arc<AppState>>, Query(q): Query<LogsQuery>) -> Response {
-    let store = &state.mock;
-    let (selected_log, active_level, log_lines) = resolve_log_inspector(&store, &q);
+async fn logs_inspector(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<LogsQuery>,
+) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
+    let (selected_log, active_level, mut log_lines) = resolve_log_inspector(store, &q);
+    if let Some((api, ses)) = &ctx.live {
+        if selected_log.id > 0 {
+            let live_lines = api.log_detail(ses, selected_log.id).await.unwrap_or_default();
+            log_lines = live_lines
+                .into_iter()
+                .filter(|line| match active_level.as_str() {
+                    "error" => line.level == "Error",
+                    "warn" => line.level == "Error" || line.level == "Warning",
+                    _ => true,
+                })
+                .collect();
+        }
+    }
     HtmlTemplate(LogInspectorPartial {
         selected_log,
         active_level,
@@ -1034,8 +1242,12 @@ fn render_sparkline_svg(points: &[StoragePoint], grad_id: &str) -> String {
     )
 }
 
-async fn storage(State(state): State<Arc<AppState>>) -> Response {
-    let store = &state.mock;
+async fn storage(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     let (trend_start_label, trend_min_label, trend_end_label) =
         trend_labels(&store.storage_series_day);
     let client_rows: Vec<ClientStorageRow> = store
@@ -1076,9 +1288,14 @@ async fn storage(State(state): State<Arc<AppState>>) -> Response {
 
 async fn settings(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(q): Query<SettingsQuery>,
 ) -> Response {
-    let store = &state.mock;
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
     let target = q.target.as_deref().unwrap_or("");
     let (active_scope, scope_target, scope_name, scope_title, inheritance_chain, is_scoped, selected_group, fields) =
         match q.scope.as_deref() {
