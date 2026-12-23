@@ -62,17 +62,19 @@ docker run --rm -p 3000:3000 -p 3443:3443 -e URBACKUP_URL="https://backup.exampl
 
 ---
 
-## Configuration (Environment Variables)
+## Configuration (Environment Variables & CLI Flags)
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `URUI_BIND` | `127.0.0.1:3000` | HTTP listen address and port. |
-| `URUI_HTTPS_BIND` | `127.0.0.1:3443` | HTTPS listen address and port (served simultaneously with HTTP using an auto-generated self-signed cert; set to `off` to disable). |
-| `URUI_TLS_DISABLE` | `false` | Set to `1`, `true`, `yes`, or `on` to disable the HTTPS listener completely. |
-| `URUI_TLS_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
-| `URUI_SESSION_IDLE_SECS` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
-| `URBACKUP_URL` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.virag.si` or `http://127.0.0.1:55414`). When unset, UrUI runs in stateless read-only mock mode. |
-| `URBACKUP_INSECURE_TLS` | `false` | Set to `1`, `true`, `yes`, or `on` to disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
+Every environment variable can also be passed as a CLI flag (CLI flags take precedence over environment variables; run `urui --help` for full usage).
+
+| Environment Variable | CLI Flag | Default | Description |
+| --- | --- | --- | --- |
+| `URUI_BIND` | `-b`, `--bind <ADDR>` | `127.0.0.1:3000` | HTTP listen address and port. |
+| `URUI_HTTPS_BIND` | `--https-bind <ADDR>` | `127.0.0.1:3443` | HTTPS listen address and port (served simultaneously with HTTP using an auto-generated self-signed cert; set to `off` to disable). |
+| `URUI_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely. |
+| `URUI_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
+| `URUI_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
+| `URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.virag.si` or `http://127.0.0.1:55414`). When unset, UrUI runs in stateless read-only mock mode. |
+| `URBACKUP_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
 
 ---
 

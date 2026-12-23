@@ -1,82 +1,84 @@
 use std::sync::Arc;
 use urui::api::{create_client_with_options, ClientOptions, ServerApiVersion};
-use urui::session::DEFAULT_IDLE_TTL_SECS;
+use urui::config::{Config, ParseOutcome};
 use urui::tls;
-use urui::web::{build_app, parse_env_bool, AppState};
+use urui::web::{build_app, AppState};
 
 #[tokio::main]
 async fn main() {
-    let tls_disabled = parse_env_bool(std::env::var("URUI_TLS_DISABLE").ok().as_deref());
-    let idle_ttl_secs = std::env::var("URUI_SESSION_IDLE_SECS")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .filter(|&v| v >= 60)
-        .unwrap_or(DEFAULT_IDLE_TTL_SECS);
-
-    let live_api = match std::env::var("URBACKUP_URL") {
-        Ok(url) if !url.trim().is_empty() => {
-            let insecure_tls =
-                parse_env_bool(std::env::var("URBACKUP_INSECURE_TLS").ok().as_deref());
-            if insecure_tls {
-                eprintln!(
-                    "WARNING: HTTPS certificate verification is disabled for upstream UrBackup server (URBACKUP_INSECURE_TLS=1)"
-                );
-            }
-            let api = create_client_with_options(
-                url.trim(),
-                ServerApiVersion::V2_5,
-                ClientOptions { insecure_tls },
-            );
-            println!(
-                "UrUI connected to UrBackup API {} ({})",
-                api.version().as_str(),
-                api.base_url()
-            );
-            Some(api)
+    let cfg = match Config::from_env_and_args() {
+        Ok(ParseOutcome::Config(c)) => c,
+        Ok(ParseOutcome::Help(text)) => {
+            print!("{text}");
+            return;
         }
-        _ => None,
+        Ok(ParseOutcome::Version(ver)) => {
+            println!("{ver}");
+            return;
+        }
+        Err(err) => {
+            eprintln!("Error: {err}");
+            std::process::exit(2);
+        }
     };
 
-    let http_bind = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
-    let https_bind = std::env::var("URUI_HTTPS_BIND").unwrap_or_else(|_| "127.0.0.1:3443".into());
+    let live_api = cfg.urbackup_url.as_deref().map(|url| {
+        if cfg.insecure_tls {
+            eprintln!(
+                "WARNING: HTTPS certificate verification is disabled for upstream UrBackup server (--insecure-tls / URBACKUP_INSECURE_TLS)"
+            );
+        }
+        let api = create_client_with_options(
+            url,
+            ServerApiVersion::V2_5,
+            ClientOptions {
+                insecure_tls: cfg.insecure_tls,
+            },
+        );
+        println!(
+            "UrUI connected to UrBackup API {} ({})",
+            api.version().as_str(),
+            api.base_url()
+        );
+        api
+    });
 
-    let http_state = Arc::new(AppState::configure(live_api.clone(), idle_ttl_secs, false));
+    let http_state = Arc::new(AppState::configure(
+        live_api.clone(),
+        cfg.session_idle_secs,
+        false,
+    ));
     let http_app = build_app(http_state);
 
-    let http_listener = match tokio::net::TcpListener::bind(&http_bind).await {
+    let http_listener = match tokio::net::TcpListener::bind(&cfg.http_bind).await {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("Failed to bind HTTP {http_bind}: {err}");
+            eprintln!("Failed to bind HTTP {}: {err}", cfg.http_bind);
             std::process::exit(1);
         }
     };
 
-    if !tls_disabled && !https_bind.trim().is_empty() && !https_bind.eq_ignore_ascii_case("off") {
-        let extra_hosts: Vec<String> = std::env::var("URUI_TLS_HOSTS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        let acceptor = match tls::build_self_signed_acceptor(&extra_hosts) {
+    if cfg.https_enabled() {
+        let acceptor = match tls::build_self_signed_acceptor(&cfg.tls_hosts) {
             Ok(a) => a,
             Err(err) => {
                 eprintln!("{err}");
                 std::process::exit(1);
             }
         };
-        let https_listener = match tokio::net::TcpListener::bind(&https_bind).await {
+        let https_listener = match tokio::net::TcpListener::bind(&cfg.https_bind).await {
             Ok(l) => l,
             Err(err) => {
-                eprintln!("Failed to bind HTTPS {https_bind}: {err}");
+                eprintln!("Failed to bind HTTPS {}: {err}", cfg.https_bind);
                 std::process::exit(1);
             }
         };
-        let https_state = Arc::new(AppState::configure(live_api, idle_ttl_secs, true));
+        let https_state = Arc::new(AppState::configure(live_api, cfg.session_idle_secs, true));
         let https_app = build_app(https_state);
 
         println!(
-            "UrUI listening on http://{http_bind} AND https://{https_bind} (self-signed TLS, session idle TTL {idle_ttl_secs}s)"
+            "UrUI listening on http://{} AND https://{} (self-signed TLS, session idle TTL {}s)",
+            cfg.http_bind, cfg.https_bind, cfg.session_idle_secs
         );
 
         let http_task = async move {
@@ -92,7 +94,8 @@ async fn main() {
         tokio::join!(http_task, https_task);
     } else {
         println!(
-            "UrUI listening on http://{http_bind} (HTTPS disabled, session idle TTL {idle_ttl_secs}s)"
+            "UrUI listening on http://{} (HTTPS disabled, session idle TTL {}s)",
+            cfg.http_bind, cfg.session_idle_secs
         );
         if let Err(err) = axum::serve(http_listener, http_app).await {
             eprintln!("Server error: {err}");

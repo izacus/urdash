@@ -1000,3 +1000,69 @@ use urui::web::{build_app, parse_env_bool, AppState};
         assert!(!idx_dash_html.contains("Server quota"));
         assert!(idx_dash_html.contains("data-live-active=\"true\""));
     }
+
+    #[test]
+    fn cli_flags_parse_all_env_vars_and_override_env_values() {
+        use urui::config::{Config, ParseOutcome};
+
+        let env = |k: &str| match k {
+            "URUI_BIND" => Some("0.0.0.0:4000".into()),
+            "URUI_HTTPS_BIND" => Some("0.0.0.0:4443".into()),
+            "URUI_TLS_DISABLE" => Some("false".into()),
+            "URUI_TLS_HOSTS" => Some("env.lan".into()),
+            "URUI_SESSION_IDLE_SECS" => Some("900".into()),
+            "URBACKUP_URL" => Some("https://env.example".into()),
+            "URBACKUP_INSECURE_TLS" => Some("false".into()),
+            _ => None,
+        };
+
+        // Env-only fallback
+        let ParseOutcome::Config(from_env) = Config::parse(&[], env).unwrap() else {
+            panic!("expected Config");
+        };
+        assert_eq!(from_env.http_bind, "0.0.0.0:4000");
+        assert_eq!(from_env.https_bind, "0.0.0.0:4443");
+        assert!(!from_env.tls_disabled);
+        assert_eq!(from_env.tls_hosts, vec!["env.lan"]);
+        assert_eq!(from_env.session_idle_secs, 900);
+        assert_eq!(from_env.urbackup_url.as_deref(), Some("https://env.example"));
+        assert!(!from_env.insecure_tls);
+        assert!(from_env.https_enabled());
+
+        // CLI overrides every env var (both --flag val and --flag=val forms)
+        let args: Vec<String> = vec![
+            "--bind", "127.0.0.1:8080",
+            "--https-bind=127.0.0.1:8443",
+            "--tls-disable",
+            "--tls-hosts", "a.lan, b.lan",
+            "--session-idle-secs=3600",
+            "-u", "https://cli.example",
+            "--insecure-tls",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let ParseOutcome::Config(from_cli) = Config::parse(&args, env).unwrap() else {
+            panic!("expected Config");
+        };
+        assert_eq!(from_cli.http_bind, "127.0.0.1:8080");
+        assert_eq!(from_cli.https_bind, "127.0.0.1:8443");
+        assert!(from_cli.tls_disabled);
+        assert!(!from_cli.https_enabled());
+        assert_eq!(from_cli.tls_hosts, vec!["a.lan", "b.lan"]);
+        assert_eq!(from_cli.session_idle_secs, 3600);
+        assert_eq!(from_cli.urbackup_url.as_deref(), Some("https://cli.example"));
+        assert!(from_cli.insecure_tls);
+
+        // --help, --version, and error cases
+        assert!(matches!(
+            Config::parse(&["--help".into()], |_| None).unwrap(),
+            ParseOutcome::Help(_)
+        ));
+        assert!(matches!(
+            Config::parse(&["--version".into()], |_| None).unwrap(),
+            ParseOutcome::Version(_)
+        ));
+        assert!(Config::parse(&["--unknown".into()], |_| None).is_err());
+        assert!(Config::parse(&["--session-idle-secs".into(), "10".into()], |_| None).is_err());
+    }
