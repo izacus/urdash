@@ -11,7 +11,7 @@
   <div class="page-actions">
     <input type="search" class="input" placeholder="Search settings…" data-filter-settings="settings-list" aria-label="Search settings" style="min-width:200px" />
     {% if is_scoped %}
-      <button type="button" class="btn" data-toast="Mock: Reset all overrides on {{ scope_name }}">Reset All</button>
+      <button type="button" class="btn" data-confirm="Reset all overrides on {{ scope_name }} back to inherited defaults?" data-reset-all-overrides="settings-list">Reset All</button>
     {% endif %}
     <button type="submit" form="settings-form" class="btn btn-primary">Save {{ scope_title }}</button>
   </div>

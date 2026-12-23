@@ -1,6 +1,11 @@
 <div id="log-inspector" class="card" data-selected-log="{{ selected_log.id }}" data-active-level="{{ active_level }}">
   <div class="card-header">
-    <h2 class="card-title">Log Inspector · {{ selected_log.client_name }} ({{ selected_log.backup_time }})</h2>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 class="card-title">Log Inspector · {{ selected_log.client_name }} ({{ selected_log.backup_time }})</h2>
+      {% if selected_log.client_id > 0 %}
+      <a href="/clients/{{ selected_log.client_id }}" class="muted" style="font-size:12px">← {{ selected_log.client_name }}</a>
+      {% endif %}
+    </div>
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
       <a href="/logs?log={{ selected_log.id }}&amp;level=all" data-log-level="all" data-log-id="{{ selected_log.id }}" class="btn btn-sm {% if active_level == "all" %}btn-primary{% endif %}">All</a>
       <a href="/logs?log={{ selected_log.id }}&amp;level=warn" data-log-level="warn" data-log-id="{{ selected_log.id }}" class="btn btn-sm {% if active_level == "warn" %}btn-primary{% endif %}">Warnings+</a>

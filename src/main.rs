@@ -39,6 +39,7 @@ struct AppState {
 }
 
 impl AppState {
+    #[cfg(test)]
     fn mock_only() -> Self {
         Self {
             mock: MockStore::from_backup_virag_si(),
@@ -175,6 +176,7 @@ struct ClientDetailTemplate<'a> {
     active_jobs_count: usize,
     client: &'a Client,
     client_active_job: Option<ActiveJob>,
+    last_backup_size: String,
     active_tab: String,
     client_snapshots: Vec<BackupSnapshot>,
     client_activities: Vec<ActivityItem>,
@@ -393,16 +395,16 @@ fn render_storage_svg(points: &[StoragePoint], height: f64, grad_id: &str) -> St
 fn trend_labels(points: &[StoragePoint]) -> (String, String, String) {
     let first = points
         .first()
-        .map(|p| format!("{} · {:.1} GiB", p.label, p.gb))
+        .map(|p| format!("{} · {:.1} GB", p.label, p.gb))
         .unwrap_or_default();
     let last = points
         .last()
-        .map(|p| format!("{} · {:.1} GiB", p.label, p.gb))
+        .map(|p| format!("{} · {:.1} GB", p.label, p.gb))
         .unwrap_or_default();
     let min = points
         .iter()
         .min_by(|a, b| a.gb.total_cmp(&b.gb))
-        .map(|p| format!("Min {} · {:.1} GiB", p.label, p.gb))
+        .map(|p| format!("Min {} · {:.1} GB", p.label, p.gb))
         .unwrap_or_default();
     (first, min, last)
 }
@@ -559,6 +561,10 @@ async fn client_detail(
         .filter(|bid| client_snapshots.iter().any(|s| s.id == *bid))
         .or_else(|| client_snapshots.first().map(|s| s.id))
         .unwrap_or(0);
+    let last_backup_size = client_snapshots
+        .first()
+        .map(|s| s.size_human.clone())
+        .unwrap_or_else(|| "—".into());
 
     let clean_path = sanitize_path(q.path.as_deref().unwrap_or(""));
     let current_encoded_path = encode_uri_component(&clean_path);
@@ -593,6 +599,7 @@ async fn client_detail(
         active_jobs_count: store.active_jobs.len(),
         client,
         client_active_job,
+        last_backup_size,
         active_tab,
         client_snapshots,
         client_activities,
@@ -919,9 +926,9 @@ async fn storage(State(state): State<Arc<AppState>>) -> Response {
             let last = series.last().map(|p| p.gb).unwrap_or(0.0);
             let diff = last - first;
             let delta_label = if diff >= 0.0 {
-                format!("+{diff:.1} GiB")
+                format!("+{diff:.1} GB")
             } else {
-                format!("{diff:.1} GiB")
+                format!("{diff:.1} GB")
             };
             let sparkline_svg = render_sparkline_svg(&series, &format!("sparkGrad{}", c.id));
             ClientStorageRow {
@@ -1252,7 +1259,7 @@ fn parse_env_bool(raw: Option<&str>) -> bool {
 
 #[tokio::main]
 async fn main() {
-    let server_tls = !parse_env_bool(std::env::var("URUI_TLS_DISABLE").ok().as_deref());
+    let tls_disabled = parse_env_bool(std::env::var("URUI_TLS_DISABLE").ok().as_deref());
     let idle_ttl_secs = std::env::var("URUI_SESSION_IDLE_SECS")
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -1282,19 +1289,21 @@ async fn main() {
         _ => None,
     };
 
-    let state = Arc::new(AppState::configure(live_api, idle_ttl_secs, server_tls));
-    let app = build_app(state);
+    let http_bind = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let https_bind = std::env::var("URUI_HTTPS_BIND").unwrap_or_else(|_| "127.0.0.1:3443".into());
 
-    let bind_addr = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
-    let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
+    let http_state = Arc::new(AppState::configure(live_api.clone(), idle_ttl_secs, false));
+    let http_app = build_app(http_state);
+
+    let http_listener = match tokio::net::TcpListener::bind(&http_bind).await {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("Failed to bind {bind_addr}: {err}");
+            eprintln!("Failed to bind HTTP {http_bind}: {err}");
             std::process::exit(1);
         }
     };
 
-    if server_tls {
+    if !tls_disabled && !https_bind.trim().is_empty() && !https_bind.eq_ignore_ascii_case("off") {
         let extra_hosts: Vec<String> = std::env::var("URUI_TLS_HOSTS")
             .unwrap_or_default()
             .split(',')
@@ -1308,15 +1317,37 @@ async fn main() {
                 std::process::exit(1);
             }
         };
-        println!("UrUI listening on https://{bind_addr} (self-signed TLS, session idle TTL {idle_ttl_secs}s)");
-        if let Err(err) = tls::serve_https(listener, app, acceptor).await {
-            eprintln!("HTTPS server error: {err}");
-            std::process::exit(1);
-        }
+        let https_listener = match tokio::net::TcpListener::bind(&https_bind).await {
+            Ok(l) => l,
+            Err(err) => {
+                eprintln!("Failed to bind HTTPS {https_bind}: {err}");
+                std::process::exit(1);
+            }
+        };
+        let https_state = Arc::new(AppState::configure(live_api, idle_ttl_secs, true));
+        let https_app = build_app(https_state);
+
+        println!(
+            "UrUI listening on http://{http_bind} AND https://{https_bind} (self-signed TLS, session idle TTL {idle_ttl_secs}s)"
+        );
+
+        let http_task = async move {
+            if let Err(err) = axum::serve(http_listener, http_app).await {
+                eprintln!("HTTP server error: {err}");
+            }
+        };
+        let https_task = async move {
+            if let Err(err) = tls::serve_https(https_listener, https_app, acceptor).await {
+                eprintln!("HTTPS server error: {err}");
+            }
+        };
+        tokio::join!(http_task, https_task);
     } else {
-        println!("UrUI listening on http://{bind_addr} (TLS disabled via URUI_TLS_DISABLE, session idle TTL {idle_ttl_secs}s)");
-        if let Err(err) = axum::serve(listener, app).await {
-            eprintln!("Server error: {err}");
+        println!(
+            "UrUI listening on http://{http_bind} (HTTPS disabled, session idle TTL {idle_ttl_secs}s)"
+        );
+        if let Err(err) = axum::serve(http_listener, http_app).await {
+            eprintln!("HTTP server error: {err}");
             std::process::exit(1);
         }
     }

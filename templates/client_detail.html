@@ -13,12 +13,12 @@
     <p class="page-subtitle mono" style="margin-top:4px">{{ client.os_version }} · v{{ client.client_version }} · {{ client.ip }} · Last seen {{ client.last_seen }}</p>
   </div>
   <div class="page-actions">
-    {% if client.online %}
+    {% if client_active_job.is_some() %}
+      <button type="button" class="btn" disabled title="A backup job is already running on {{ client.name }}">Backup Running…</button>
+    {% else if client.online %}
       <button type="button" class="btn btn-primary" data-toast="Mock: Triggered incremental file backup for {{ client.name }}">Incr File</button>
       <button type="button" class="btn" data-toast="Mock: Triggered full file backup for {{ client.name }}">Full File</button>
-      {% if client.image_disabled %}
-        <button type="button" class="btn" disabled title="Image backups are disabled by Server policy">Incr Image</button>
-      {% else %}
+      {% if !client.image_disabled %}
         <button type="button" class="btn" data-toast="Mock: Triggered incremental image backup for {{ client.name }}">Incr Image</button>
       {% endif %}
     {% else %}
@@ -44,7 +44,7 @@
       <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Job · {{ job.action }}</h2>
       <div style="display:flex;gap:8px;align-items:center">
         <span class="badge badge-accent mono">{{ job.percent }}%</span>
-        <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Stop requested for {{ client.name }}">Stop</button>
+        <button type="button" class="btn btn-sm btn-danger" data-confirm="Stop active backup job on {{ client.name }}?" data-toast="Mock: Stop requested for {{ client.name }}">Stop</button>
       </div>
     </div>
     <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
@@ -62,18 +62,16 @@
   <div class="kpi-grid-3">
     <div class="card kpi-card">
       <div class="kpi-label">
-        <span>Backup Health</span>
+        <span>Last Backup &amp; Health</span>
         <span class="dot {% if client.recent_errors > 0 %}dot-warn{% else %}dot-ok{% endif %}" aria-hidden="true"></span>
       </div>
-      <div class="kpi-value">
-        {% if client.recent_errors > 0 %}Attention{% else %}Healthy{% endif %}
+      <div class="kpi-value" style="font-size:18px">
+        {% if client.recent_errors > 0 %}Attention · {{ client.recent_errors }} err (7d){% else %}Healthy{% endif %}
       </div>
-      <div class="kpi-meta">
-        {% if client.recent_errors > 0 %}{{ client.recent_errors }} log errors in last 7d{% else %}Last file backup: {{ client.last_file_backup }}{% endif %}
-      </div>
+      <div class="kpi-meta mono">Last: {{ client.last_file_backup }} · {{ last_backup_size }}</div>
     </div>
     <div class="card kpi-card">
-      <div class="kpi-label"><span>Storage Footprint</span><span class="mono">{{ client.storage_pct }}%</span></div>
+      <div class="kpi-label"><span>Storage Footprint</span><span class="mono">{{ client.storage_pct }}% of fleet</span></div>
       <div class="kpi-value">{{ client.storage_human }}</div>
       <div class="kpi-meta">Files {{ client.file_storage_human }} · Images {{ client.image_storage_human }}</div>
     </div>
@@ -117,12 +115,13 @@
           <thead><tr><th>Time</th><th>Action</th><th style="text-align:right">Issues</th></tr></thead>
           <tbody>
             {% for l in client_logs %}
-            <tr>
+            <tr class="clickable-row" data-href="/logs?log={{ l.id }}">
               <td class="mono nowrap"><a href="/logs?log={{ l.id }}" class="cell-link">{{ l.backup_time }}</a></td>
               <td>{{ l.action }}</td>
               <td class="nowrap" style="text-align:right">
                 {% if l.errors > 0 %}<span class="badge badge-err mono">{{ l.errors }} err</span>{% endif %}
                 {% if l.warnings > 0 %}<span class="badge badge-warn mono">{{ l.warnings }} warn</span>{% endif %}
+                {% if l.errors == 0 && l.warnings == 0 %}<span class="badge badge-ok">Clean</span>{% endif %}
               </td>
             </tr>
             {% endfor %}
@@ -167,7 +166,7 @@
             class="btn btn-sm"
             title="Download current folder as .ZIP archive"
           >Download .ZIP</a>
-          <form method="post" action="/clients/{{ client.id }}/restore" style="display:inline">
+          <form method="post" action="/clients/{{ client.id }}/restore" data-confirm="Restore /{{ current_path }} from snapshot #{{ selected_backup_id }} to its original destination on {{ client.name }}? Existing files at that path will be overwritten." style="display:inline">
             <input type="hidden" name="backup_id" value="{{ selected_backup_id }}" />
             <input type="hidden" name="path" value="{{ current_path }}" />
             <input type="hidden" name="return_path" value="{{ current_path }}" />
@@ -216,7 +215,7 @@
                   <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=0" class="btn btn-sm" title="Download file">File</a>
                   <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=1" class="btn btn-sm" title="Download as .ZIP">.ZIP</a>
                 {% endif %}
-                <form method="post" action="/clients/{{ client.id }}/restore" style="display:inline">
+                <form method="post" action="/clients/{{ client.id }}/restore" data-confirm="Restore /{{ f.path }} from snapshot #{{ selected_backup_id }} to its original destination on {{ client.name }}? Existing files will be overwritten." style="display:inline">
                   <input type="hidden" name="backup_id" value="{{ selected_backup_id }}" />
                   <input type="hidden" name="path" value="{{ f.path }}" />
                   <input type="hidden" name="return_path" value="{{ current_path }}" />
@@ -253,7 +252,7 @@
                 <td class="mono nowrap" style="text-align:right">{{ s.size_human }}</td>
                 <td class="nowrap" style="text-align:right">
                   {% if s.can_delete %}
-                  <button type="button" class="btn btn-sm btn-danger" data-toast="Mock: Marked snapshot #{{ s.id }} for deletion">Delete</button>
+                  <button type="button" class="btn btn-sm btn-danger" data-confirm="Mark snapshot #{{ s.id }} ({{ s.size_human }}) for deletion?" data-toast="Mock: Marked snapshot #{{ s.id }} for deletion">Delete</button>
                   {% endif %}
                 </td>
               </tr>
@@ -280,6 +279,27 @@
   </div>
 
 {% else if active_tab == "activities" %}
+  {% if let Some(job) = client_active_job %}
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title"><span class="dot dot-accent" aria-hidden="true"></span> Active Job · {{ job.action }}</h2>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span class="badge badge-accent mono">{{ job.percent }}%</span>
+        <button type="button" class="btn btn-sm btn-danger" data-confirm="Stop active backup job on {{ client.name }}?" data-toast="Mock: Stop requested for {{ client.name }}">Stop</button>
+      </div>
+    </div>
+    <div class="card-pad" style="display:flex;flex-direction:column;gap:8px">
+      <div class="progress-track"><div class="progress-fill" style="width:{{ job.percent }}%"></div></div>
+      <div class="mono muted" style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">
+        <span class="nowrap">{{ job.done_human }} / {{ job.total_human }}</span>
+        <span class="nowrap">Speed: {{ job.speed }}</span>
+        <span class="nowrap">ETA: {{ job.eta }}</span>
+        <span class="nowrap">Path: {{ job.details }}</span>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="card">
     <div class="card-header"><h2 class="card-title">Activity History for {{ client.name }}</h2></div>
     <div class="table-wrap">
@@ -292,6 +312,7 @@
             <td>
               {{ a.action }}
               {% if a.is_restore %}<span class="badge badge-info" style="margin-left:6px">Restore</span>{% endif %}
+              {% if a.id == 57 %}<a href="/logs?log=101&amp;level=error" class="badge badge-err" style="margin-left:6px">Inspect Log →</a>{% endif %}
             </td>
             <td class="muted">{{ a.details }}</td>
             <td class="mono nowrap">{{ a.started_at }}</td>
@@ -349,7 +370,7 @@
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <span class="muted mono" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
         <a href="/settings?scope=group&amp;target={{ client.group }}" class="btn btn-sm">Edit {{ client.group }} Group</a>
-        <button type="button" class="btn btn-sm" data-toast="Mock: Reset {{ client.name }} overrides to inherited defaults">Reset All</button>
+        <button type="button" class="btn btn-sm" data-confirm="Reset all overrides on {{ client.name }} back to inherited defaults?" data-reset-all-overrides="client-settings-list">Reset All</button>
         <button type="button" class="btn btn-sm btn-primary" data-toast="Mock: Saved overrides for {{ client.name }}">Save Overrides</button>
       </div>
     </div>

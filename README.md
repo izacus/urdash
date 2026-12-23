@@ -50,8 +50,9 @@ Then open `https://<host>:3000/login` and sign in with your UrBackup credentials
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `URUI_BIND` | `127.0.0.1:3000` | Address and port UrUI listens on. |
-| `URUI_TLS_DISABLE` | `false` | Set to `1`, `true`, `yes`, or `on` to serve plain HTTP (for example, when running behind a TLS-terminating reverse proxy like Caddy, Nginx, or Traefik). |
+| `URUI_BIND` | `127.0.0.1:3000` | HTTP listen address and port. |
+| `URUI_HTTPS_BIND` | `127.0.0.1:3443` | HTTPS listen address and port (served simultaneously with HTTP using an auto-generated self-signed cert; set to `off` to disable). |
+| `URUI_TLS_DISABLE` | `false` | Set to `1`, `true`, `yes`, or `on` to disable the HTTPS listener completely. |
 | `URUI_TLS_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
 | `URUI_SESSION_IDLE_SECS` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
 | `URBACKUP_URL` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.virag.si` or `http://127.0.0.1:55414`). When unset, UrUI runs in stateless read-only mock mode. |

@@ -170,7 +170,45 @@
     }
   }
 
+  // Confirmation dialog guard for destructive / overwrite form submissions
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const msg = form.getAttribute("data-confirm");
+    if (msg && !window.confirm(msg)) {
+      e.preventDefault();
+    }
+  });
+
   document.addEventListener("click", (e) => {
+    const confirmBtn = e.target.closest("button[data-confirm]");
+    if (confirmBtn && !confirmBtn.disabled) {
+      const msg = confirmBtn.getAttribute("data-confirm");
+      if (msg && !window.confirm(msg)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }
+
+    const resetAllBtn = e.target.closest("[data-reset-all-overrides]");
+    if (resetAllBtn && !resetAllBtn.disabled) {
+      const targetId = resetAllBtn.getAttribute("data-reset-all-overrides");
+      const container = targetId ? document.getElementById(targetId) : document;
+      if (container) {
+        let count = 0;
+        container.querySelectorAll('.setting-row[data-overridden="true"]').forEach((row) => {
+          const toggle = row.querySelector("[data-override-toggle]");
+          if (toggle) {
+            toggle.click();
+            count++;
+          }
+        });
+        showToast(count > 0 ? `Reset ${count} override(s) to inherited defaults` : "All fields are already inherited");
+      }
+      return;
+    }
+
     const copyEl = e.target.closest("[data-copy]");
     if (copyEl) {
       const text = copyEl.getAttribute("data-copy") || "";
