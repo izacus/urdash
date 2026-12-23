@@ -102,6 +102,30 @@
     return rowTexts.map((t) => !q || String(t || "").toLowerCase().includes(q));
   }
 
+  function computeOverrideToggle(isCurrentlyOverridden, scopeName, inheritedLabel, inheritedValue) {
+    const safeScope = String(scopeName || "this scope").trim() || "this scope";
+    const safeInheritedLabel = String(inheritedLabel || "Inherited from Server").trim() || "Inherited from Server";
+    const safeInheritedValue = inheritedValue == null ? "" : String(inheritedValue);
+    if (isCurrentlyOverridden) {
+      return {
+        overridden: false,
+        disabled: true,
+        badgeText: safeInheritedLabel,
+        badgeKind: safeInheritedLabel.includes("Server") ? "neutral" : "info",
+        buttonText: "Override",
+        restoreValue: safeInheritedValue,
+      };
+    }
+    return {
+      overridden: true,
+      disabled: false,
+      badgeText: `Overridden on ${safeScope}`,
+      badgeKind: "warn",
+      buttonText: "Reset",
+      restoreValue: null,
+    };
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -117,5 +141,6 @@
     buildInstallerArtifacts,
     shouldNavigateRowClick,
     matchTableRows,
+    computeOverrideToggle,
   };
 });

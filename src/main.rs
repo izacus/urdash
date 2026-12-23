@@ -169,8 +169,15 @@ struct SettingsTemplate<'a> {
     overview: &'a ServerOverview,
     clients_count: usize,
     active_jobs_count: usize,
-    settings: &'a [SettingField],
+    active_scope: String,
+    scope_name: String,
+    scope_title: String,
+    inheritance_chain: String,
+    is_scoped: bool,
+    selected_group: Option<GroupInfo>,
+    settings: Vec<SettingField>,
     groups: &'a [GroupInfo],
+    all_clients: &'a [Client],
 }
 
 #[derive(Template)]
@@ -196,6 +203,12 @@ struct ClientDetailQuery {
 struct LogsQuery {
     log: Option<u64>,
     level: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SettingsQuery {
+    scope: Option<String>,
+    target: Option<String>,
 }
 
 fn render_storage_svg(points: &[StoragePoint], height: f64, grad_id: &str) -> String {
@@ -624,14 +637,84 @@ async fn storage(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
-async fn settings(State(store): State<Arc<MockStore>>) -> Response {
+async fn settings(
+    State(store): State<Arc<MockStore>>,
+    Query(q): Query<SettingsQuery>,
+) -> Response {
+    let target = q.target.as_deref().unwrap_or("");
+    let (active_scope, scope_name, scope_title, inheritance_chain, is_scoped, selected_group, fields) =
+        match q.scope.as_deref() {
+            Some("group") => {
+                if let Some(grp) = store.groups.iter().find(|g| g.name == target) {
+                    (
+                        "group".to_string(),
+                        grp.name.clone(),
+                        format!("Group: {}", grp.name),
+                        format!("Server Defaults → {}", grp.name),
+                        true,
+                        Some(grp.clone()),
+                        store.effective_settings_for_group(&grp.name),
+                    )
+                } else {
+                    (
+                        "server".to_string(),
+                        "Server".to_string(),
+                        "Server Defaults".to_string(),
+                        "Server Defaults (base policy for all groups & clients)".to_string(),
+                        false,
+                        None,
+                        store.server_settings.clone(),
+                    )
+                }
+            }
+            Some("client") => {
+                if let Some(client) = target.parse::<u64>().ok().and_then(|id| store.client_by_id(id)) {
+                    (
+                        "client".to_string(),
+                        client.name.clone(),
+                        format!("Client: {}", client.name),
+                        format!("Server Defaults → {} → {}", client.group, client.name),
+                        true,
+                        None,
+                        store.effective_settings_for(client),
+                    )
+                } else {
+                    (
+                        "server".to_string(),
+                        "Server".to_string(),
+                        "Server Defaults".to_string(),
+                        "Server Defaults (base policy for all groups & clients)".to_string(),
+                        false,
+                        None,
+                        store.server_settings.clone(),
+                    )
+                }
+            }
+            _ => (
+                "server".to_string(),
+                "Server".to_string(),
+                "Server Defaults".to_string(),
+                "Server Defaults (base policy for all groups & clients)".to_string(),
+                false,
+                None,
+                store.server_settings.clone(),
+            ),
+        };
+
     HtmlTemplate(SettingsTemplate {
         active_nav: "settings",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
-        settings: &store.server_settings,
+        active_scope,
+        scope_name,
+        scope_title,
+        inheritance_chain,
+        is_scoped,
+        selected_group,
+        settings: fields,
         groups: &store.groups,
+        all_clients: &store.clients,
     })
     .into_response()
 }
@@ -808,6 +891,31 @@ mod tests {
         assert!(body.contains("14d Growth"));
         assert!(body.contains("sparkGrad1"));
         assert!(body.contains("sparkGrad3"));
+    }
+
+    #[tokio::test]
+    async fn settings_supports_server_group_and_client_drill_down() {
+        let (s1, _, grp_win) = get_page("/settings?scope=group&target=Windows").await;
+        assert_eq!(s1, StatusCode::OK);
+        assert!(grp_win.contains("Group Policy Overrides · Windows"));
+        assert!(grp_win.contains("Overridden on Windows"));
+        assert!(grp_win.contains("Group Membership · Windows"));
+
+        let (s2, _, cli_charon) = get_page("/settings?scope=client&target=1").await;
+        assert_eq!(s2, StatusCode::OK);
+        assert!(cli_charon.contains("Client Policy Overrides · Charon"));
+        assert!(cli_charon.contains("Inherited from Windows"));
+        assert!(cli_charon.contains("Overridden on Charon"));
+
+        let (s3, _, cli_dietpi) = get_page("/settings?scope=client&target=3").await;
+        assert_eq!(s3, StatusCode::OK);
+        assert!(cli_dietpi.contains("Inherited from Linux servers"));
+        assert!(!cli_dietpi.contains("Overridden on Charon"));
+
+        // Invalid scope/target falls back safely to Server Defaults
+        let (s4, _, fallback) = get_page("/settings?scope=group&target=DoesNotExist").await;
+        assert_eq!(s4, StatusCode::OK);
+        assert!(fallback.contains("Server-Wide Defaults"));
     }
 
     #[tokio::test]

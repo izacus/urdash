@@ -117,3 +117,25 @@ test("matchTableRows handles case-insensitive search, trimming, and empty querie
   assert.deepEqual(Core.matchTableRows(rows, "missing"), [false, false]);
   assert.deepEqual(Core.matchTableRows(null, "a"), []);
 });
+
+test("computeOverrideToggle locks/unlocks fields and restores inherited value on reset", () => {
+  const unlocked = Core.computeOverrideToggle(false, "Charon", "Inherited from Windows", "*/node_modules/*");
+  assert.equal(unlocked.overridden, true);
+  assert.equal(unlocked.disabled, false);
+  assert.equal(unlocked.badgeText, "Overridden on Charon");
+  assert.equal(unlocked.badgeKind, "warn");
+  assert.equal(unlocked.buttonText, "Reset");
+  assert.equal(unlocked.restoreValue, null);
+
+  const resetToGroup = Core.computeOverrideToggle(true, "Charon", "Inherited from Windows", "*/node_modules/*");
+  assert.equal(resetToGroup.overridden, false);
+  assert.equal(resetToGroup.disabled, true);
+  assert.equal(resetToGroup.badgeText, "Inherited from Windows");
+  assert.equal(resetToGroup.badgeKind, "info");
+  assert.equal(resetToGroup.buttonText, "Override");
+  assert.equal(resetToGroup.restoreValue, "*/node_modules/*");
+
+  const resetToServer = Core.computeOverrideToggle(true, "Windows", "Inherited from Server", "24 hours");
+  assert.equal(resetToServer.badgeKind, "neutral");
+  assert.equal(resetToServer.restoreValue, "24 hours");
+});

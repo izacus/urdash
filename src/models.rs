@@ -129,8 +129,11 @@ pub struct SettingField {
     pub label: String,
     pub category: String,
     pub value: String,
+    pub inherited_value: String,
+    pub inherited_label: String,
     pub source: String, // "server", "group", "client"
     pub source_label: String,
+    pub is_overridden: bool,
     pub help: String,
     pub kind: String, // "text", "bool", "list", "schedule"
 }

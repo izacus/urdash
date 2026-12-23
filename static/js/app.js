@@ -187,6 +187,43 @@
       return;
     }
 
+    const overrideBtn = e.target.closest("[data-override-toggle]");
+    if (overrideBtn) {
+      const row = overrideBtn.closest(".setting-row");
+      if (!row) return;
+      const cur = row.getAttribute("data-overridden") === "true";
+      const scopeName = row.getAttribute("data-scope-name") || "this scope";
+      const inheritedLabel = row.getAttribute("data-inherited-label") || "Inherited from Server";
+      const inheritedValue = row.getAttribute("data-inherited-value") || "";
+      const next = Core.computeOverrideToggle(cur, scopeName, inheritedLabel, inheritedValue);
+
+      row.setAttribute("data-overridden", String(next.overridden));
+      overrideBtn.textContent = next.buttonText;
+      overrideBtn.setAttribute("aria-pressed", String(next.overridden));
+
+      const badge = row.querySelector("[data-override-badge]");
+      if (badge) {
+        badge.textContent = next.badgeText;
+        badge.className = `badge badge-${next.badgeKind}`;
+      }
+
+      const control = row.querySelector("input, textarea, select");
+      if (control) {
+        control.disabled = next.disabled;
+        if (next.restoreValue !== null) {
+          if (control.type === "checkbox") {
+            control.checked = next.restoreValue === "true";
+          } else {
+            control.value = next.restoreValue;
+          }
+        } else if (!next.disabled) {
+          control.focus();
+        }
+      }
+      showToast(next.overridden ? `Unlocked override on ${scopeName}` : `Reset to ${inheritedLabel}`);
+      return;
+    }
+
     const levelBtn = e.target.closest("a[data-log-level]");
     if (levelBtn && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -298,6 +335,22 @@
             emptyRow.style.display = "none";
           }
         });
+      });
+    });
+
+    document.querySelectorAll("[data-filter-settings]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const container = document.getElementById(el.getAttribute("data-filter-settings") || "");
+        if (!container) return;
+        const rows = Array.from(container.querySelectorAll(".setting-row"));
+        const matches = Core.matchTableRows(rows.map((r) => r.textContent || ""), el.value);
+        let visible = 0;
+        rows.forEach((row, idx) => {
+          row.style.display = matches[idx] ? "" : "none";
+          if (matches[idx]) visible++;
+        });
+        const empty = container.querySelector(".settings-empty");
+        if (empty) empty.style.display = visible === 0 ? "block" : "none";
       });
     });
 

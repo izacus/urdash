@@ -297,39 +297,48 @@
   </div>
 
 {% else %}
-  <div class="card">
+  <div id="client-settings-list" class="card">
     <div class="card-header">
       <h2 class="card-title">Effective Settings &amp; 3-Tier Inheritance</h2>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <span class="muted mono" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
-        <button type="button" class="btn btn-sm" data-toast="Mock: Reset {{ client.name }} overrides to inherited defaults">Reset Overrides</button>
+        <a href="/settings?scope=group&amp;target={{ client.group }}" class="btn btn-sm">Edit {{ client.group }} Group</a>
+        <button type="button" class="btn btn-sm" data-toast="Mock: Reset {{ client.name }} overrides to inherited defaults">Reset All</button>
         <button type="button" class="btn btn-sm btn-primary" data-toast="Mock: Saved overrides for {{ client.name }}">Save Overrides</button>
       </div>
     </div>
     {% for f in settings %}
-    <div class="setting-row">
+    <div
+      class="setting-row"
+      data-overridden="{% if f.is_overridden %}true{% else %}false{% endif %}"
+      data-scope-name="{{ client.name }}"
+      data-inherited-label="{{ f.inherited_label }}"
+      data-inherited-value="{{ f.inherited_value }}"
+    >
       <div>
         <label for="cset-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span>{{ f.label }}</span>
-          {% if f.source == "client" %}
-            <span class="badge badge-warn">{{ f.source_label }}</span>
-          {% else if f.source == "group" %}
-            <span class="badge badge-info">{{ f.source_label }}</span>
-          {% else %}
-            <span class="badge badge-neutral">{{ f.source_label }}</span>
-          {% endif %}
+          <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
         </label>
         <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+        <div style="margin-top:8px">
+          <button
+            type="button"
+            class="btn btn-sm"
+            data-override-toggle
+            aria-pressed="{% if f.is_overridden %}true{% else %}false{% endif %}"
+          >{% if f.is_overridden %}Reset{% else %}Override{% endif %}</button>
+        </div>
       </div>
       <div>
         {% if f.kind == "list" %}
-          <textarea id="cset-{{ f.key }}" class="textarea">{{ f.value }}</textarea>
+          <textarea id="cset-{{ f.key }}" class="textarea" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
         {% else if f.kind == "bool" %}
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-            <input id="cset-{{ f.key }}" type="checkbox" {% if f.value == "true" %}checked{% endif %} /> Enabled
+            <input id="cset-{{ f.key }}" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} /> Enabled
           </label>
         {% else %}
-          <input id="cset-{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" />
+          <input id="cset-{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
         {% endif %}
       </div>
     </div>

@@ -370,98 +370,97 @@ impl MockStore {
             },
         ];
 
+        let mk_server_setting =
+            |key: &str, label: &str, category: &str, value: &str, help: &str, kind: &str| {
+                SettingField {
+                    key: key.into(),
+                    label: label.into(),
+                    category: category.into(),
+                    value: value.into(),
+                    inherited_value: value.into(),
+                    inherited_label: "Server default".into(),
+                    source: "server".into(),
+                    source_label: "Server default".into(),
+                    is_overridden: false,
+                    help: help.into(),
+                    kind: kind.into(),
+                }
+            };
+
         // Pure Server Defaults only (no leaked Windows/Charon overrides!)
         let server_settings = vec![
-            SettingField {
-                key: "backupfolder".into(),
-                label: "Backup storage path".into(),
-                category: "Server".into(),
-                value: "/backups".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "Root directory where UrBackup stores client backups.".into(),
-                kind: "text".into(),
-            },
-            SettingField {
-                key: "global_soft_fs_quota".into(),
-                label: "Global soft filesystem quota".into(),
-                category: "Server".into(),
-                value: "1T".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "Target cap before pruning old non-archived backups.".into(),
-                kind: "text".into(),
-            },
-            SettingField {
-                key: "max_sim_backups".into(),
-                label: "Max simultaneous backups".into(),
-                category: "Server".into(),
-                value: "2".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "Concurrent backup jobs allowed across all clients.".into(),
-                kind: "text".into(),
-            },
-            SettingField {
-                key: "cleanup_window".into(),
-                label: "Cleanup time window".into(),
-                category: "Server".into(),
-                value: "1-7/1-3".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "Daily 01:00–03:00 (Mon–Sun).".into(),
-                kind: "schedule".into(),
-            },
-            SettingField {
-                key: "no_images".into(),
-                label: "Disable image backups globally".into(),
-                category: "Image Backups".into(),
-                value: "true".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "When enabled, disk image backups (VHD/VHDZ) are skipped unless overridden.".into(),
-                kind: "bool".into(),
-            },
-            SettingField {
-                key: "image_file_format".into(),
-                label: "Image backup format".into(),
-                category: "Image Backups".into(),
-                value: "VHDZ (compressed)".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "Container format for Windows/Linux volume image backups.".into(),
-                kind: "text".into(),
-            },
-            SettingField {
-                key: "exclude_files".into(),
-                label: "Excluded files (wildcard patterns)".into(),
-                category: "File Backups".into(),
-                value: "*/node_modules/*\n*/target/*\n*.tmp".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "One pattern per line (serialized to semicolon-separated string for UrBackup).".into(),
-                kind: "list".into(),
-            },
-            SettingField {
-                key: "update_freq_incr".into(),
-                label: "Incremental file backup interval".into(),
-                category: "File Backups".into(),
-                value: "24 hours".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "How often incremental file backups are scheduled.".into(),
-                kind: "text".into(),
-            },
-            SettingField {
-                key: "max_file_incr".into(),
-                label: "Max incremental file backups".into(),
-                category: "File Backups".into(),
-                value: "30".into(),
-                source: "server".into(),
-                source_label: "Server default".into(),
-                help: "Upper retention cap for incremental file snapshots.".into(),
-                kind: "text".into(),
-            },
+            mk_server_setting(
+                "backupfolder",
+                "Backup storage path",
+                "Server",
+                "/backups",
+                "Root directory where UrBackup stores client backups.",
+                "text",
+            ),
+            mk_server_setting(
+                "global_soft_fs_quota",
+                "Global soft filesystem quota",
+                "Server",
+                "1T",
+                "Target cap before pruning old non-archived backups.",
+                "text",
+            ),
+            mk_server_setting(
+                "max_sim_backups",
+                "Max simultaneous backups",
+                "Server",
+                "2",
+                "Concurrent backup jobs allowed across all clients.",
+                "text",
+            ),
+            mk_server_setting(
+                "cleanup_window",
+                "Cleanup time window",
+                "Server",
+                "1-7/1-3",
+                "Daily 01:00–03:00 (Mon–Sun).",
+                "schedule",
+            ),
+            mk_server_setting(
+                "no_images",
+                "Disable image backups globally",
+                "Image Backups",
+                "true",
+                "When enabled, disk image backups (VHD/VHDZ) are skipped unless overridden.",
+                "bool",
+            ),
+            mk_server_setting(
+                "image_file_format",
+                "Image backup format",
+                "Image Backups",
+                "VHDZ (compressed)",
+                "Container format for Windows/Linux volume image backups.",
+                "text",
+            ),
+            mk_server_setting(
+                "exclude_files",
+                "Excluded files (wildcard patterns)",
+                "File Backups",
+                "*/node_modules/*\n*/target/*\n*.tmp",
+                "One pattern per line (serialized to semicolon-separated string for UrBackup).",
+                "list",
+            ),
+            mk_server_setting(
+                "update_freq_incr",
+                "Incremental file backup interval",
+                "File Backups",
+                "24 hours",
+                "How often incremental file backups are scheduled.",
+                "text",
+            ),
+            mk_server_setting(
+                "max_file_incr",
+                "Max incremental file backups",
+                "File Backups",
+                "30",
+                "Upper retention cap for incremental file snapshots.",
+                "text",
+            ),
         ];
 
         Self {
@@ -481,29 +480,87 @@ impl MockStore {
         self.clients.iter().find(|c| c.id == id)
     }
 
-    /// Computes effective 3-tier settings specifically for `client` (`Server -> Group -> Client`).
-    pub fn effective_settings_for(&self, client: &Client) -> Vec<SettingField> {
-        let mut fields = self.server_settings.clone();
+    /// Computes effective settings for a Group (`Server -> Group`).
+    pub fn effective_settings_for_group(&self, group_name: &str) -> Vec<SettingField> {
+        let mut fields: Vec<SettingField> = self
+            .server_settings
+            .iter()
+            // Server-only storage/concurrency settings are not overridable per group/client
+            .filter(|f| f.category != "Server")
+            .cloned()
+            .collect();
 
         for f in &mut fields {
-            if client.group == "Windows" && f.key == "exclude_files" {
-                f.value = "*/node_modules/*\n*/target/*\n*.tmp\n*\\AppData\\Local\\Temp\\*\n*\\Cache\\*".into();
-                f.source = "group".into();
-                f.source_label = "Inherited from Windows".into();
-            } else if client.group == "Linux servers" && f.key == "exclude_files" {
-                f.value = "/tmp/*\n/var/cache/*\n/var/tmp/*\n*.swp".into();
-                f.source = "group".into();
-                f.source_label = "Inherited from Linux servers".into();
+            f.inherited_value = f.value.clone();
+            f.inherited_label = "Inherited from Server".into();
+            f.source = "server".into();
+            f.source_label = "Inherited from Server".into();
+            f.is_overridden = false;
+
+            match (group_name, f.key.as_str()) {
+                ("Windows", "exclude_files") => {
+                    f.value = "*/node_modules/*\n*/target/*\n*.tmp\n*\\AppData\\Local\\Temp\\*\n*\\Cache\\*".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Windows".into();
+                    f.is_overridden = true;
+                }
+                ("Windows", "image_file_format") => {
+                    f.value = "VHDZ (compressed, CBT)".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Windows".into();
+                    f.is_overridden = true;
+                }
+                ("Linux servers", "exclude_files") => {
+                    f.value = "/tmp/*\n/var/cache/*\n/var/tmp/*\n*.swp".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Linux servers".into();
+                    f.is_overridden = true;
+                }
+                ("Linux servers", "max_file_incr") => {
+                    f.value = "21".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Linux servers".into();
+                    f.is_overridden = true;
+                }
+                ("Linux", "exclude_files") => {
+                    f.value = "/tmp/*\n~/.cache/*\n*/node_modules/*".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Linux".into();
+                    f.is_overridden = true;
+                }
+                _ => {}
             }
+        }
+        fields
+    }
+
+    /// Computes effective 3-tier settings specifically for `client` (`Server -> Group -> Client`).
+    pub fn effective_settings_for(&self, client: &Client) -> Vec<SettingField> {
+        let mut fields = self.effective_settings_for_group(&client.group);
+
+        for f in &mut fields {
+            // What the client inherits from its parent (Group if overridden on Group, else Server)
+            let parent_label = if f.is_overridden {
+                format!("Inherited from {}", client.group)
+            } else {
+                "Inherited from Server".into()
+            };
+            f.inherited_value = f.value.clone();
+            f.inherited_label = parent_label.clone();
+            f.source = if f.is_overridden { "group".into() } else { "server".into() };
+            f.source_label = parent_label;
+            f.is_overridden = false;
 
             if client.name == "Charon" && f.key == "update_freq_incr" {
                 f.value = "12 hours".into();
                 f.source = "client".into();
                 f.source_label = "Overridden on Charon".into();
+                f.is_overridden = true;
             } else if client.name == "Naiad" && f.key == "max_file_incr" {
                 f.value = "14".into();
                 f.source = "client".into();
                 f.source_label = "Overridden on Naiad".into();
+                f.is_overridden = true;
             }
         }
         fields
