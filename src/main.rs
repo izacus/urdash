@@ -1,22 +1,54 @@
+#[allow(dead_code)]
+mod api;
 mod mock;
 mod models;
 #[allow(dead_code)]
-mod urbackup;
+mod session;
 
+use api::{create_client, ServerApiVersion, SettingsScope, UrBackupApi};
 use askama::Template;
 use axum::{
-    extract::{Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    extract::{Form, Path, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
-    routing::get,
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
     Router,
 };
 use mock::{encode_uri_component, sanitize_path, MockStore};
 use models::*;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
+use session::{
+    clear_session_cookie_header, extract_cookie, set_session_cookie_header, SessionStore,
+    COOKIE_NAME,
+};
+use std::collections::HashMap;
 use std::sync::Arc;
+
+struct AppState {
+    mock: MockStore,
+    api: Option<Arc<dyn UrBackupApi>>,
+    sessions: SessionStore,
+}
+
+impl AppState {
+    fn mock_only() -> Self {
+        Self {
+            mock: MockStore::from_backup_virag_si(),
+            api: None,
+            sessions: SessionStore::new(),
+        }
+    }
+
+    fn with_live_api(api: Arc<dyn UrBackupApi>) -> Self {
+        Self {
+            mock: MockStore::from_backup_virag_si(),
+            api: Some(api),
+            sessions: SessionStore::new(),
+        }
+    }
+}
 
 #[derive(RustEmbed)]
 #[folder = "static/"]
@@ -190,14 +222,23 @@ struct SettingsTemplate<'a> {
     clients_count: usize,
     active_jobs_count: usize,
     active_scope: String,
+    scope_target: String,
     scope_name: String,
     scope_title: String,
     inheritance_chain: String,
     is_scoped: bool,
+    save_banner: String,
     selected_group: Option<GroupInfo>,
     setting_sections: Vec<SettingSection>,
     groups: &'a [GroupInfo],
     all_clients: &'a [Client],
+}
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginTemplate {
+    server_url: String,
+    error_msg: String,
 }
 
 #[derive(Template)]
@@ -229,6 +270,13 @@ struct LogsQuery {
 struct SettingsQuery {
     scope: Option<String>,
     target: Option<String>,
+    saved: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    username: String,
+    password: String,
 }
 
 fn render_storage_svg(points: &[StoragePoint], height: f64, grad_id: &str) -> String {
@@ -330,7 +378,8 @@ fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
     crumbs
 }
 
-async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
+async fn dashboard(State(state): State<Arc<AppState>>) -> Response {
+    let store = &state.mock;
     let problem_clients: Vec<&str> = store
         .clients
         .iter()
@@ -379,7 +428,8 @@ async fn dashboard(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
-async fn clients(State(store): State<Arc<MockStore>>) -> Response {
+async fn clients(State(state): State<Arc<AppState>>) -> Response {
+    let store = &state.mock;
     HtmlTemplate(ClientsTemplate {
         active_nav: "clients",
         overview: &store.overview,
@@ -390,7 +440,8 @@ async fn clients(State(store): State<Arc<MockStore>>) -> Response {
     .into_response()
 }
 
-async fn add_client(State(store): State<Arc<MockStore>>) -> Response {
+async fn add_client(State(state): State<Arc<AppState>>) -> Response {
+    let store = &state.mock;
     HtmlTemplate(AddClientTemplate {
         active_nav: "clients",
         overview: &store.overview,
@@ -402,10 +453,11 @@ async fn add_client(State(store): State<Arc<MockStore>>) -> Response {
 }
 
 async fn client_detail(
-    State(store): State<Arc<MockStore>>,
+    State(state): State<Arc<AppState>>,
     Path(id): Path<u64>,
     Query(q): Query<ClientDetailQuery>,
 ) -> Response {
+    let store = &state.mock;
     let Some(client) = store.client_by_id(id) else {
         return (
             StatusCode::NOT_FOUND,
@@ -490,7 +542,8 @@ async fn client_detail(
     .into_response()
 }
 
-async fn activities(State(store): State<Arc<MockStore>>) -> Response {
+async fn activities(State(state): State<Arc<AppState>>) -> Response {
+    let store = &state.mock;
     HtmlTemplate(ActivitiesTemplate {
         active_nav: "activities",
         overview: &store.overview,
@@ -539,7 +592,8 @@ fn resolve_log_inspector(store: &MockStore, q: &LogsQuery) -> (LogSummary, Strin
     (selected_log, active_level, log_lines)
 }
 
-async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -> Response {
+async fn logs(State(state): State<Arc<AppState>>, Query(q): Query<LogsQuery>) -> Response {
+    let store = &state.mock;
     let (selected_log, active_level, log_lines) = resolve_log_inspector(&store, &q);
 
     HtmlTemplate(LogsTemplate {
@@ -555,7 +609,8 @@ async fn logs(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -
     .into_response()
 }
 
-async fn logs_inspector(State(store): State<Arc<MockStore>>, Query(q): Query<LogsQuery>) -> Response {
+async fn logs_inspector(State(state): State<Arc<AppState>>, Query(q): Query<LogsQuery>) -> Response {
+    let store = &state.mock;
     let (selected_log, active_level, log_lines) = resolve_log_inspector(&store, &q);
     HtmlTemplate(LogInspectorPartial {
         selected_log,
@@ -618,7 +673,8 @@ fn render_sparkline_svg(points: &[StoragePoint], grad_id: &str) -> String {
     )
 }
 
-async fn storage(State(store): State<Arc<MockStore>>) -> Response {
+async fn storage(State(state): State<Arc<AppState>>) -> Response {
+    let store = &state.mock;
     let (trend_start_label, trend_min_label, trend_end_label) =
         trend_labels(&store.storage_series_day);
     let client_rows: Vec<ClientStorageRow> = store
@@ -658,16 +714,18 @@ async fn storage(State(store): State<Arc<MockStore>>) -> Response {
 }
 
 async fn settings(
-    State(store): State<Arc<MockStore>>,
+    State(state): State<Arc<AppState>>,
     Query(q): Query<SettingsQuery>,
 ) -> Response {
+    let store = &state.mock;
     let target = q.target.as_deref().unwrap_or("");
-    let (active_scope, scope_name, scope_title, inheritance_chain, is_scoped, selected_group, fields) =
+    let (active_scope, scope_target, scope_name, scope_title, inheritance_chain, is_scoped, selected_group, fields) =
         match q.scope.as_deref() {
             Some("group") => {
                 if let Some(grp) = store.groups.iter().find(|g| g.name == target) {
                     (
                         "group".to_string(),
+                        grp.name.clone(),
                         grp.name.clone(),
                         format!("Group: {}", grp.name),
                         format!("Server Defaults → {}", grp.name),
@@ -678,6 +736,7 @@ async fn settings(
                 } else {
                     (
                         "server".to_string(),
+                        String::new(),
                         "Server".to_string(),
                         "Server Defaults".to_string(),
                         "Server Defaults (base policy for all groups & clients)".to_string(),
@@ -691,6 +750,7 @@ async fn settings(
                 if let Some(client) = target.parse::<u64>().ok().and_then(|id| store.client_by_id(id)) {
                     (
                         "client".to_string(),
+                        client.id.to_string(),
                         client.name.clone(),
                         format!("Client: {}", client.name),
                         format!("Server Defaults → {} → {}", client.group, client.name),
@@ -701,6 +761,7 @@ async fn settings(
                 } else {
                     (
                         "server".to_string(),
+                        String::new(),
                         "Server".to_string(),
                         "Server Defaults".to_string(),
                         "Server Defaults (base policy for all groups & clients)".to_string(),
@@ -712,6 +773,7 @@ async fn settings(
             }
             _ => (
                 "server".to_string(),
+                String::new(),
                 "Server".to_string(),
                 "Server Defaults".to_string(),
                 "Server Defaults (base policy for all groups & clients)".to_string(),
@@ -721,16 +783,26 @@ async fn settings(
             ),
         };
 
+    let save_banner = match q.saved.as_deref() {
+        Some("ok") => "Settings saved to UrBackup server.".into(),
+        Some("mock") => "Mock mode is read-only — set URBACKUP_URL to save changes to a live UrBackup server.".into(),
+        Some("auth") => "Sign in at /login first to save settings to the live UrBackup server.".into(),
+        Some("err") => "Failed to save settings to UrBackup server. Check server connectivity and permissions.".into(),
+        _ => String::new(),
+    };
+
     HtmlTemplate(SettingsTemplate {
         active_nav: "settings",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
         active_scope,
+        scope_target,
         scope_name,
         scope_title,
         inheritance_chain,
         is_scoped,
+        save_banner,
         selected_group,
         setting_sections: group_settings_by_category(fields),
         groups: &store.groups,
@@ -739,7 +811,99 @@ async fn settings(
     .into_response()
 }
 
-async fn not_found(State(store): State<Arc<MockStore>>) -> Response {
+async fn settings_post(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Form(mut form): Form<HashMap<String, String>>,
+) -> Response {
+    let scope_str = form.remove("_scope").unwrap_or_else(|| "server".into());
+    let target_str = form.remove("_target").unwrap_or_default();
+
+    let scope = match scope_str.as_str() {
+        "group" if !target_str.is_empty() => SettingsScope::Group(target_str.clone()),
+        "client" => target_str
+            .parse::<u64>()
+            .map(SettingsScope::Client)
+            .unwrap_or(SettingsScope::Server),
+        _ => SettingsScope::Server,
+    };
+
+    let redirect_base = match &scope {
+        SettingsScope::Server => "/settings?saved=".to_string(),
+        SettingsScope::Group(g) => {
+            format!("/settings?scope=group&target={}&saved=", encode_uri_component(g))
+        }
+        SettingsScope::Client(cid) => format!("/settings?scope=client&target={cid}&saved="),
+    };
+
+    // Mock mode stays intentionally stateless (no persistence)
+    let Some(api) = &state.api else {
+        return Redirect::to(&format!("{redirect_base}mock")).into_response();
+    };
+
+    let Some(session) = extract_cookie(&headers, COOKIE_NAME).and_then(|cid| state.sessions.get(&cid)) else {
+        return Redirect::to(&format!("{redirect_base}auth")).into_response();
+    };
+
+    match api.save_settings(&session.ses, &scope, &form).await {
+        Ok(()) => Redirect::to(&format!("{redirect_base}ok")).into_response(),
+        Err(api::ApiError::SessionExpired) => Redirect::to("/login").into_response(),
+        Err(_) => Redirect::to(&format!("{redirect_base}err")).into_response(),
+    }
+}
+
+async fn login_get(State(state): State<Arc<AppState>>) -> Response {
+    let server_url = state
+        .api
+        .as_ref()
+        .map(|a| a.base_url().to_string())
+        .unwrap_or_else(|| "Mock mode (set URBACKUP_URL for live server)".into());
+    HtmlTemplate(LoginTemplate {
+        server_url,
+        error_msg: String::new(),
+    })
+    .into_response()
+}
+
+async fn login_post(
+    State(state): State<Arc<AppState>>,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let Some(api) = &state.api else {
+        return Redirect::to("/").into_response();
+    };
+
+    match api.login(&form.username, &form.password).await {
+        Ok(auth) => {
+            let cookie_id = state.sessions.insert(auth);
+            let mut res = Redirect::to("/").into_response();
+            res.headers_mut()
+                .insert(header::SET_COOKIE, set_session_cookie_header(&cookie_id));
+            res
+        }
+        Err(err) => (
+            StatusCode::UNAUTHORIZED,
+            HtmlTemplate(LoginTemplate {
+                server_url: api.base_url().to_string(),
+                error_msg: err.to_string(),
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn logout_post(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Some(cid) = extract_cookie(&headers, COOKIE_NAME) {
+        state.sessions.remove(&cid);
+    }
+    let mut res = Redirect::to("/login").into_response();
+    res.headers_mut()
+        .insert(header::SET_COOKIE, clear_session_cookie_header());
+    res
+}
+
+async fn not_found(State(state): State<Arc<AppState>>) -> Response {
+    let store = &state.mock;
     (
         StatusCode::NOT_FOUND,
         HtmlTemplate(ErrorTemplate {
@@ -792,9 +956,11 @@ async fn static_handler(
     }
 }
 
-fn build_app(store: Arc<MockStore>) -> Router {
+fn build_app(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(dashboard))
+        .route("/login", get(login_get).post(login_post))
+        .route("/logout", post(logout_post))
         .route("/clients", get(clients))
         .route("/clients/add", get(add_client))
         .route("/clients/{id}", get(client_detail))
@@ -802,17 +968,28 @@ fn build_app(store: Arc<MockStore>) -> Router {
         .route("/logs", get(logs))
         .route("/logs/inspector", get(logs_inspector))
         .route("/storage", get(storage))
-        .route("/settings", get(settings))
+        .route("/settings", get(settings).post(settings_post))
         .route("/static/{*path}", get(static_handler))
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))
-        .with_state(store)
+        .with_state(state)
 }
 
 #[tokio::main]
 async fn main() {
-    let store = Arc::new(MockStore::from_backup_virag_si());
-    let app = build_app(store);
+    let state = match std::env::var("URBACKUP_URL") {
+        Ok(url) if !url.trim().is_empty() => {
+            let api = create_client(url.trim(), ServerApiVersion::V2_5);
+            println!(
+                "UrUI connected to UrBackup API {} ({})",
+                api.version().as_str(),
+                api.base_url()
+            );
+            Arc::new(AppState::with_live_api(api))
+        }
+        _ => Arc::new(AppState::mock_only()),
+    };
+    let app = build_app(state);
 
     let bind_addr = std::env::var("URUI_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
@@ -822,7 +999,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    println!("UrUI (mock mode) listening on http://{bind_addr}");
+    println!("UrUI listening on http://{bind_addr}");
     if let Err(err) = axum::serve(listener, app).await {
         eprintln!("Server error: {err}");
         std::process::exit(1);
@@ -837,7 +1014,7 @@ mod tests {
     use tower::ServiceExt;
 
     async fn get_page(uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
-        let app = build_app(Arc::new(MockStore::from_backup_virag_si()));
+        let app = build_app(Arc::new(AppState::mock_only()));
         let res = app
             .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
             .await
@@ -969,7 +1146,7 @@ mod tests {
         assert!(js.contains("UrUICore"));
 
         // Verify ETag revalidation returns 304 Not Modified
-        let app = build_app(Arc::new(MockStore::from_backup_virag_si()));
+        let app = build_app(Arc::new(AppState::mock_only()));
         let res304 = app
             .oneshot(
                 Request::builder()

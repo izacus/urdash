@@ -13,9 +13,15 @@
     {% if is_scoped %}
       <button type="button" class="btn" data-toast="Mock: Reset all overrides on {{ scope_name }}">Reset All</button>
     {% endif %}
-    <button type="button" class="btn btn-primary" data-toast="Mock: Saved settings for {{ scope_title }}">Save {{ scope_title }}</button>
+    <button type="submit" form="settings-form" class="btn btn-primary">Save {{ scope_title }}</button>
   </div>
 </div>
+
+{% if !save_banner.is_empty() %}
+<div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
+  {{ save_banner }}
+</div>
+{% endif %}
 
 <!-- 3-Tier Scope Bar -->
 <div class="tabs" role="tablist" aria-label="Settings scope">
@@ -30,7 +36,10 @@
 
 <div class="grid-main-side">
   <!-- Settings Fields Panel -->
-  <div id="settings-list" class="card">
+  <form id="settings-form" method="post" action="/settings" style="min-width:0">
+    <input type="hidden" name="_scope" value="{{ active_scope }}" />
+    <input type="hidden" name="_target" value="{{ scope_target }}" />
+    <div id="settings-list" class="card">
     <div class="card-header">
       <h2 class="card-title">
         {% if active_scope == "server" %}
@@ -80,13 +89,13 @@
         </div>
         <div>
           {% if f.kind == "list" %}
-            <textarea id="set-{{ f.key }}" class="textarea" {% if is_scoped && !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
+            <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" {% if is_scoped && !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
           {% else if f.kind == "bool" %}
             <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-              <input id="set-{{ f.key }}" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if is_scoped && !f.is_overridden %}disabled{% endif %} /> Enabled
+              <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if is_scoped && !f.is_overridden %}disabled{% endif %} /> Enabled
             </label>
           {% else %}
-            <input id="set-{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if is_scoped && !f.is_overridden %}disabled{% endif %} />
+            <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if is_scoped && !f.is_overridden %}disabled{% endif %} />
           {% endif %}
         </div>
       </div>
@@ -95,7 +104,8 @@
     {% endfor %}
 
     <div class="settings-empty muted" style="display:none;padding:24px;text-align:center">No settings match your search.</div>
-  </div>
+    </div>
+  </form>
 
   <!-- Right Rail: Drill-Down into Groups & Individual Clients -->
   <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
