@@ -5,7 +5,7 @@ mod models;
 #[allow(dead_code)]
 mod session;
 
-use api::{create_client, ServerApiVersion, SettingsScope, UrBackupApi};
+use api::{create_client_with_options, ClientOptions, ServerApiVersion, SettingsScope, UrBackupApi};
 use askama::Template;
 use axum::{
     extract::{Form, Path, Query, Request, State},
@@ -975,11 +975,28 @@ fn build_app(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+fn parse_env_bool(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
 #[tokio::main]
 async fn main() {
     let state = match std::env::var("URBACKUP_URL") {
         Ok(url) if !url.trim().is_empty() => {
-            let api = create_client(url.trim(), ServerApiVersion::V2_5);
+            let insecure_tls = parse_env_bool(std::env::var("URBACKUP_INSECURE_TLS").ok().as_deref());
+            if insecure_tls {
+                eprintln!(
+                    "WARNING: HTTPS certificate verification is disabled for upstream UrBackup server (URBACKUP_INSECURE_TLS=1)"
+                );
+            }
+            let api = create_client_with_options(
+                url.trim(),
+                ServerApiVersion::V2_5,
+                ClientOptions { insecure_tls },
+            );
             println!(
                 "UrUI connected to UrBackup API {} ({})",
                 api.version().as_str(),
@@ -1130,6 +1147,24 @@ mod tests {
         let (s4, _, fallback) = get_page("/settings?scope=group&target=DoesNotExist").await;
         assert_eq!(s4, StatusCode::OK);
         assert!(fallback.contains("Server-Wide Defaults"));
+    }
+
+    #[test]
+    fn parses_insecure_tls_env_flag_and_builds_client() {
+        assert!(!parse_env_bool(None));
+        assert!(!parse_env_bool(Some("")));
+        assert!(!parse_env_bool(Some("0")));
+        assert!(!parse_env_bool(Some("false")));
+        assert!(parse_env_bool(Some("1")));
+        assert!(parse_env_bool(Some("true")));
+        assert!(parse_env_bool(Some("YES")));
+
+        let c = create_client_with_options(
+            "https://backup.local:55414",
+            ServerApiVersion::V2_5,
+            ClientOptions { insecure_tls: true },
+        );
+        assert_eq!(c.base_url(), "https://backup.local:55414");
     }
 
     #[tokio::test]

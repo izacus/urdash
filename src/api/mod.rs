@@ -150,9 +150,23 @@ pub trait UrBackupApi: Send + Sync {
     async fn add_extra_client(&self, ses: &str, host_or_ip: &str) -> Result<(), ApiError>;
 }
 
-/// Factory returning a versioned `UrBackupApi` implementation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClientOptions {
+    pub insecure_tls: bool,
+}
+
+/// Factory returning a versioned `UrBackupApi` implementation with default strict TLS.
 pub fn create_client(base_url: impl Into<String>, version: ServerApiVersion) -> Arc<dyn UrBackupApi> {
+    create_client_with_options(base_url, version, ClientOptions::default())
+}
+
+/// Factory returning a versioned `UrBackupApi` implementation with custom transport options.
+pub fn create_client_with_options(
+    base_url: impl Into<String>,
+    version: ServerApiVersion,
+    options: ClientOptions,
+) -> Arc<dyn UrBackupApi> {
     match version {
-        ServerApiVersion::V2_5 => Arc::new(v2_5::UrBackupV25Client::new(base_url)),
+        ServerApiVersion::V2_5 => Arc::new(v2_5::UrBackupV25Client::with_options(base_url, options)),
     }
 }

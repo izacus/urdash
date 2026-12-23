@@ -3,8 +3,8 @@
 use super::auth::compute_login_hash;
 use super::dto::*;
 use crate::api::{
-    ApiError, AuthSession, BackupTriggerKind, ClientUsage, ServerApiVersion, ServerHealth,
-    SettingsScope, StatusSnapshot, UrBackupApi,
+    ApiError, AuthSession, BackupTriggerKind, ClientOptions, ClientUsage, ServerApiVersion,
+    ServerHealth, SettingsScope, StatusSnapshot, UrBackupApi,
 };
 use crate::mock::encode_uri_component;
 use crate::models::*;
@@ -20,9 +20,14 @@ pub struct UrBackupV25Client {
 
 impl UrBackupV25Client {
     pub fn new(base_url: impl Into<String>) -> Self {
+        Self::with_options(base_url, ClientOptions::default())
+    }
+
+    pub fn with_options(base_url: impl Into<String>, options: ClientOptions) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         let http = reqwest::Client::builder()
             .user_agent("UrUI/0.1 (UrBackup 2.5.x client)")
+            .danger_accept_invalid_certs(options.insecure_tls)
             .build()
             .expect("Failed to construct reqwest HTTP client");
         Self { base_url, http }
