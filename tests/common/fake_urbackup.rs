@@ -1,0 +1,132 @@
+//! Reusable fake UrBackup 2.5.x HTTP server for integration tests.
+//! Speaks real `application/x-www-form-urlencoded` POST bodies and JSON responses.
+#![allow(dead_code)]
+
+use axum::{extract::Query, routing::post, Form, Json, Router};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use urui::api::v2_5::auth::compute_login_hash;
+
+pub type RecordedCall = (String, HashMap<String, String>);
+
+pub struct FakeUrBackup {
+    pub base_url: String,
+    pub calls: Arc<Mutex<Vec<RecordedCall>>>,
+    pub expire_sessions: Arc<AtomicBool>,
+}
+
+#[derive(Deserialize)]
+struct ActionQuery {
+    a: String,
+}
+
+impl FakeUrBackup {
+    pub async fn spawn(valid_password: &str) -> Self {
+        let calls: Arc<Mutex<Vec<RecordedCall>>> = Arc::new(Mutex::new(Vec::new()));
+        let expire_sessions = Arc::new(AtomicBool::new(false));
+
+        let calls_ref = calls.clone();
+        let expire_ref = expire_sessions.clone();
+        let expected_pw = compute_login_hash(valid_password, "livesalt", "livernd", Some(100));
+
+        let app = Router::new().route(
+            "/x",
+            post(move |Query(q): Query<ActionQuery>, Form(body): Form<HashMap<String, String>>| {
+                let calls = calls_ref.clone();
+                let expire = expire_ref.clone();
+                let expected = expected_pw.clone();
+                async move {
+                    calls.lock().unwrap().push((q.a.clone(), body.clone()));
+                    if q.a == "salt" {
+                        return Json(json!({
+                            "ses": "live_ses_init",
+                            "salt": "livesalt",
+                            "rnd": "livernd",
+                            "pbkdf2_rounds": 100
+                        }));
+                    }
+                    if q.a == "login" {
+                        let ok = body.get("password").map(|s| s.as_str()) == Some(expected.as_str());
+                        return Json(json!({ "success": ok, "ses": "live_ses_ok" }));
+                    }
+                    if expire.load(Ordering::SeqCst)
+                        || body.get("ses").map(|s| s.as_str()) != Some("live_ses_ok")
+                    {
+                        return Json(json!({ "error": 1 }));
+                    }
+                    match q.a.as_str() {
+                        "status" => Json(json!({
+                            "status": [{
+                                "id": 1, "name": "LiveCharon", "groupname": "Windows",
+                                "ip": "100.64.0.14", "online": 1, "lastseen": 1766503140,
+                                "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 1,
+                                "os_simple": "Windows", "os_version_string": "Win 11",
+                                "client_version_string": "2.5.32"
+                            }],
+                            "admin": 1, "allow_add_client": 1, "remove_client": 1,
+                            "server_identity": "#LIVEID", "server_pubkey": "LIVEPUBKEY"
+                        })),
+                        "progress" => Json(json!({
+                            "progress": [{
+                                "id": 88, "clientid": 1, "name": "LiveCharon", "action": 1,
+                                "pcdone": 42, "done_bytes": 500000000, "total_bytes": 1200000000,
+                                "eta_ms": 180000, "details": "Users"
+                            }],
+                            "lastacts": []
+                        })),
+                        "usage" => Json(json!({
+                            "usage": [{"name": "LiveCharon", "files": 8.58134e+10, "images": 0, "used": 8.58134e+10}]
+                        })),
+                        "usagegraph" => Json(json!({
+                            "data": [{"xlabel": "Dec 22", "data": 78.0}, {"xlabel": "Dec 23", "data": 79.9}]
+                        })),
+                        "logs" => {
+                            if body.contains_key("logid") {
+                                Json(json!({
+                                    "log": {"clientname": "LiveCharon", "data": "0-1000-Start\n2-1001-Live disk error\n"}
+                                }))
+                            } else {
+                                Json(json!({
+                                    "logs": [{"id": 501, "name": "LiveCharon", "time": 1766493360, "errors": 1, "warnings": 0, "image": 0, "incremental": 1}]
+                                }))
+                            }
+                        }
+                        "backups" => {
+                            if body.get("sa").map(|s| s.as_str()) == Some("files") {
+                                Json(json!({
+                                    "files": [{"name": "live_docs", "dir": true, "size": 0, "mod": 1766400000}]
+                                }))
+                            } else {
+                                Json(json!({
+                                    "backups": [{"id": 41, "backuptime": 1766320200, "incremental": 1, "archived": 0, "disable_delete": 1, "size_bytes": 571020000}],
+                                    "backup_images": []
+                                }))
+                            }
+                        }
+                        "settings" => Json(json!({
+                            "settings": { "backupfolder": "/backups", "max_sim_backups": "2" }
+                        })),
+                        _ => Json(json!({ "ok": true })),
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        Self {
+            base_url: format!("http://{addr}"),
+            calls,
+            expire_sessions,
+        }
+    }
+}

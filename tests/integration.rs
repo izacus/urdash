@@ -1,16 +1,15 @@
+mod common;
+
 use axum::{
     body::Body,
-    extract::{Form, Query, Request},
+    extract::Request,
     http::{header, Method, StatusCode},
-    routing::post,
-    Router,
 };
+use common::fake_urbackup::FakeUrBackup;
 use http_body_util::BodyExt;
-use serde::Deserialize;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tower::ServiceExt;
-use urui::api::{self, create_client_with_options, ClientOptions, ServerApiVersion};
+use urui::api::{create_client_with_options, ClientOptions, ServerApiVersion};
 use urui::web::{build_app, parse_env_bool, AppState};
 
     async fn get_page(uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
@@ -378,114 +377,13 @@ use urui::web::{build_app, parse_env_bool, AppState};
 
     #[tokio::test]
     async fn end_to_end_live_workflow_login_hydrate_mutate_expiry_and_logout() {
-        use serde_json::json;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::Ordering;
 
-        #[derive(Deserialize)]
-        struct ActionQ {
-            a: String,
-        }
-
-        let expire_upstream = Arc::new(AtomicBool::new(false));
-        let expire_flag = expire_upstream.clone();
-        let recorded_actions: Arc<std::sync::Mutex<Vec<(String, HashMap<String, String>)>>> =
-            Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded_ref = recorded_actions.clone();
-
-        // Spawn fake UrBackup 2.5.39 server expecting form-urlencoded POST bodies
-        let upstream = Router::new().route(
-            "/x",
-            post(move |Query(q): Query<ActionQ>, Form(body): Form<HashMap<String, String>>| {
-                let recorded = recorded_ref.clone();
-                let expire = expire_flag.clone();
-                async move {
-                    recorded.lock().unwrap().push((q.a.clone(), body.clone()));
-                    if q.a == "salt" {
-                        return axum::Json(json!({
-                            "ses": "live_ses_init",
-                            "salt": "livesalt",
-                            "rnd": "livernd",
-                            "pbkdf2_rounds": 100
-                        }));
-                    }
-                    if q.a == "login" {
-                        let expected = api::v2_5::auth::compute_login_hash(
-                            "topsecret",
-                            "livesalt",
-                            "livernd",
-                            Some(100),
-                        );
-                        let ok = body.get("password").map(|s| s.as_str()) == Some(expected.as_str());
-                        return axum::Json(json!({ "success": ok, "ses": "live_ses_ok" }));
-                    }
-                    if expire.load(Ordering::SeqCst)
-                        || body.get("ses").map(|s| s.as_str()) != Some("live_ses_ok")
-                    {
-                        return axum::Json(json!({ "error": 1 }));
-                    }
-                    match q.a.as_str() {
-                        "status" => axum::Json(json!({
-                            "status": [{
-                                "id": 1, "name": "LiveCharon", "groupname": "Windows",
-                                "ip": "100.64.0.14", "online": 1, "lastseen": 1766503140,
-                                "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 1,
-                                "os_simple": "Windows", "os_version_string": "Win 11",
-                                "client_version_string": "2.5.32"
-                            }],
-                            "admin": 1, "allow_add_client": 1, "remove_client": 1,
-                            "server_identity": "#LIVEID", "server_pubkey": "LIVEPUBKEY"
-                        })),
-                        "progress" => axum::Json(json!({
-                            "progress": [{
-                                "id": 88, "clientid": 1, "name": "LiveCharon", "action": 1,
-                                "pcdone": 42, "done_bytes": 500000000, "total_bytes": 1200000000,
-                                "eta_ms": 180000, "details": "Users"
-                            }],
-                            "lastacts": []
-                        })),
-                        "usage" => axum::Json(json!({
-                            "usage": [{"id": 1, "name": "LiveCharon", "files": 85813442969_i64, "images": 0, "used": 85813442969_i64}]
-                        })),
-                        "usagegraph" => axum::Json(json!({
-                            "data": [{"xlabel": "Dec 22", "data": 78.0}, {"xlabel": "Dec 23", "data": 79.9}]
-                        })),
-                        "logs" => {
-                            if body.contains_key("logid") {
-                                axum::Json(json!({
-                                    "log": {"id": 501, "data": "0-1000-Start\n2-1001-Live disk error\n"}
-                                }))
-                            } else {
-                                axum::Json(json!({
-                                    "logs": [{"id": 501, "clientid": 1, "name": "LiveCharon", "time": 1766493360, "errors": 1, "warnings": 0, "image": 0, "incremental": 1}]
-                                }))
-                            }
-                        }
-                        "backups" => {
-                            if body.get("sa").map(|s| s.as_str()) == Some("files") {
-                                axum::Json(json!({
-                                    "files": [{"name": "live_docs", "dir": true, "size": 0, "lm": 1766400000}]
-                                }))
-                            } else {
-                                axum::Json(json!({
-                                    "backups": [{"id": 41, "backuptime": 1766320200, "incremental": 1, "archived": 0, "disable_delete": 1, "size_bytes": 571020000}],
-                                    "backup_images": []
-                                }))
-                            }
-                        }
-                        _ => axum::Json(json!({ "ok": true })),
-                    }
-                }
-            }),
-        );
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, upstream).await;
-        });
+        let fake = FakeUrBackup::spawn("topsecret").await;
+        let expire_upstream = fake.expire_sessions.clone();
 
         let api = create_client_with_options(
-            format!("http://{addr}"),
+            fake.base_url.clone(),
             ServerApiVersion::V2_5,
             ClientOptions::default(),
         );
