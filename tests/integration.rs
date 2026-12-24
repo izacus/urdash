@@ -1345,3 +1345,113 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             .unwrap();
         assert_eq!(r_missing.status(), StatusCode::FORBIDDEN);
     }
+
+    #[tokio::test]
+    async fn logs_table_paginates_to_10_items_and_clamps_out_of_range_pages() {
+        use axum::{extract::Query, routing::post, Form, Json, Router};
+        use serde_json::json;
+        use std::collections::HashMap;
+        use urdash::api::v2_5::auth::compute_login_hash;
+
+        // Spawn a minimal fake UrBackup returning 23 historical log runs
+        let expected_pw = compute_login_hash("pw", "s", "r", Some(10));
+        let fake_logs_app = Router::new().route(
+            "/x",
+            post(move |Query(q): Query<HashMap<String, String>>, Form(body): Form<HashMap<String, String>>| {
+                let expected = expected_pw.clone();
+                async move {
+                    match q.get("a").map(|s| s.as_str()).unwrap_or("") {
+                        "salt" => Json(json!({"ses":"s0","salt":"s","rnd":"r","pbkdf2_rounds":10})),
+                        "login" => {
+                            let ok = body.get("password").map(|s| s.as_str()) == Some(expected.as_str());
+                            Json(json!({"success": ok, "ses": "tok"}))
+                        }
+                        "status" => Json(json!({
+                            "status": [{"id":1,"name":"laptop-01","groupname":"Windows","ip":"10.0.0.1","online":1,"file_ok":1}],
+                            "admin": 1
+                        })),
+                        "logs" => {
+                            if body.contains_key("logid") {
+                                Json(json!({"log": {"clientname": "laptop-01", "data": "0-1700000000-Done\n"}}))
+                            } else {
+                                let entries: Vec<_> = (1..=23u64)
+                                    .map(|i| json!({"id": 1000 + i, "name": "laptop-01", "time": 1700000000 + i * 60, "errors": 0, "warnings": 0, "image": 0, "incremental": 1}))
+                                    .collect();
+                                Json(json!({"logs": entries}))
+                            }
+                        }
+                        _ => Json(json!({})),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, fake_logs_app).await;
+        });
+
+        let api_client = urdash::api::create_client(format!("http://{addr}"), urdash::api::ServerApiVersion::V2_5);
+        let app = build_app(Arc::new(AppState::configure(Some(api_client), 1800, false)));
+
+        let r_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=pw"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = r_login
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let fetch_logs = |uri: &'static str| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                let r = app
+                    .oneshot(
+                        Request::builder()
+                            .uri(uri)
+                            .header(header::COOKIE, &cookie)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(r.status(), StatusCode::OK);
+                String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).to_string()
+            }
+        };
+
+        // Page 1 shows 10 rows (1–10 of 23) and Page 1 / 3
+        let p1 = fetch_logs("/logs").await;
+        assert_eq!(p1.matches("data-log-row=\"").count(), 10);
+        assert!(p1.contains("1–10 of 23"));
+        assert!(p1.contains("Page 1 / 3"));
+        assert!(p1.contains("data-log-row=\"1001\""));
+        assert!(!p1.contains("data-log-row=\"1011\""));
+
+        // Page 3 (and clamped page=999) shows the remaining 3 rows (21–23 of 23)
+        let p3 = fetch_logs("/logs?page=999").await;
+        assert_eq!(p3.matches("data-log-row=\"").count(), 3);
+        assert!(p3.contains("21–23 of 23"));
+        assert!(p3.contains("Page 3 / 3"));
+
+        // Deep-link ?log=1015 without ?page automatically opens Page 2
+        let deep = fetch_logs("/logs?log=1015").await;
+        assert!(deep.contains("Page 2 / 3"));
+        assert!(deep.contains("data-log-row=\"1015\""));
+    }

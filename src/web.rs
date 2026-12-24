@@ -251,6 +251,13 @@ struct LogsTemplate<'a> {
     clients_count: usize,
     active_jobs_count: usize,
     logs: &'a [LogSummary],
+    total_logs: usize,
+    page: usize,
+    total_pages: usize,
+    prev_page: usize,
+    next_page: usize,
+    range_start: usize,
+    range_end: usize,
     selected_log: LogSummary,
     active_level: String,
     log_lines: Vec<LogLine>,
@@ -404,6 +411,7 @@ struct DownloadQuery {
 struct LogsQuery {
     log: Option<u64>,
     level: Option<String>,
+    page: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -1835,6 +1843,8 @@ fn resolve_log_inspector(store: &MockStore, q: &LogsQuery) -> (LogSummary, Strin
     (selected_log, active_level, log_lines)
 }
 
+const LOGS_PAGE_SIZE: usize = 10;
+
 async fn logs(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1845,7 +1855,34 @@ async fn logs(
         Err(resp) => return resp,
     };
     let store = &ctx.store;
-    let (selected_log, active_level, mut log_lines) = resolve_log_inspector(store, &q);
+    let total_logs = store.logs.len();
+    let total_pages = total_logs.div_ceil(LOGS_PAGE_SIZE).max(1);
+
+    // If ?page is omitted but ?log=<id> is specified, jump straight to the page containing that log
+    let requested_page = match q.page {
+        Some(p) => p,
+        None => q
+            .log
+            .and_then(|lid| store.logs.iter().position(|l| l.id == lid))
+            .map(|idx| (idx / LOGS_PAGE_SIZE) + 1)
+            .unwrap_or(1),
+    };
+    let page = requested_page.clamp(1, total_pages);
+    let start = (page - 1) * LOGS_PAGE_SIZE;
+    let end = (start + LOGS_PAGE_SIZE).min(total_logs);
+    let page_logs = &store.logs[start..end];
+    let range_start = if total_logs == 0 { 0 } else { start + 1 };
+    let range_end = end;
+    let prev_page = page.saturating_sub(1).max(1);
+    let next_page = (page + 1).min(total_pages);
+
+    // When switching pages without an explicit ?log=, inspect the first run on the current page
+    let effective_q = LogsQuery {
+        log: q.log.or_else(|| page_logs.first().map(|l| l.id)),
+        level: q.level.clone(),
+        page: Some(page),
+    };
+    let (selected_log, active_level, mut log_lines) = resolve_log_inspector(store, &effective_q);
     if let Some((api, ses)) = &ctx.live {
         if selected_log.id > 0 {
             let live_lines = api.log_detail(ses, selected_log.id).await.unwrap_or_default();
@@ -1867,7 +1904,14 @@ async fn logs(
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
-        logs: &store.logs,
+        logs: page_logs,
+        total_logs,
+        page,
+        total_pages,
+        prev_page,
+        next_page,
+        range_start,
+        range_end,
         selected_log,
         active_level,
         log_lines,

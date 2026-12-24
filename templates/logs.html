@@ -12,8 +12,30 @@
 </div>
 
 <div class="card">
-  <div class="card-header"><h2 class="card-title">Historical Runs</h2></div>
-  <div class="table-wrap">
+  <div class="card-header">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 class="card-title">Historical Runs</h2>
+      <span class="muted mono" style="font-size:12px">
+        {% if total_logs == 0 %}0 runs{% else %}{{ range_start }}–{{ range_end }} of {{ total_logs }}{% endif %}
+      </span>
+    </div>
+    {% if total_pages > 1 %}
+    <nav aria-label="Logs pagination" style="display:flex;align-items:center;gap:6px">
+      {% if page > 1 %}
+        <a href="/logs?page={{ prev_page }}&amp;level={{ active_level }}" class="btn btn-sm">← Prev</a>
+      {% else %}
+        <button type="button" class="btn btn-sm" disabled>← Prev</button>
+      {% endif %}
+      <span class="mono muted" style="font-size:12px;padding:0 4px">Page {{ page }} / {{ total_pages }}</span>
+      {% if page < total_pages %}
+        <a href="/logs?page={{ next_page }}&amp;level={{ active_level }}" class="btn btn-sm">Next →</a>
+      {% else %}
+        <button type="button" class="btn btn-sm" disabled>Next →</button>
+      {% endif %}
+    </nav>
+    {% endif %}
+  </div>
+  <div class="table-wrap" style="max-height:360px;overflow-y:auto">
     <table id="logs-table" class="data-table">
       <thead><tr><th>Client</th><th>Backup Time</th><th>Action</th><th>Errors</th><th>Warnings</th><th style="text-align:right">Inspect</th></tr></thead>
       <tbody>
@@ -25,7 +47,7 @@
           <td><span class="badge {% if l.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ l.errors }}</span></td>
           <td><span class="badge {% if l.warnings > 0 %}badge-warn{% else %}badge-neutral{% endif %} mono">{{ l.warnings }}</span></td>
           <td style="text-align:right">
-            <a href="/logs?log={{ l.id }}&amp;level={{ active_level }}" data-log-row-btn="{{ l.id }}" class="btn btn-sm {% if selected_log.id == l.id %}btn-primary{% endif %}">
+            <a href="/logs?log={{ l.id }}&amp;level={{ active_level }}&amp;page={{ page }}" data-log-row-btn="{{ l.id }}" class="btn btn-sm {% if selected_log.id == l.id %}btn-primary{% endif %}">
               {% if selected_log.id == l.id %}Viewing{% else %}Inspect{% endif %}
             </a>
           </td>

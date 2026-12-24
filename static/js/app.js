@@ -291,7 +291,9 @@
       });
 
       if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, "", paths.pageUrl);
+        const curPage = new URLSearchParams(window.location.search).get("page");
+        const nextUrl = curPage && /^\d+$/.test(curPage) ? `${paths.pageUrl}&page=${curPage}` : paths.pageUrl;
+        window.history.replaceState(null, "", nextUrl);
       }
     } catch (err) {
       if (err && err.name === "AbortError") return;
