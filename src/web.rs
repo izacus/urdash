@@ -160,9 +160,9 @@ async fn security_headers(
     res
 }
 
-struct ClientGroupSection {
-    name: String,
-    clients: Vec<Client>,
+pub struct ClientGroupSection {
+    pub name: String,
+    pub clients: Vec<Client>,
 }
 
 fn group_clients_for_table(clients: &[Client]) -> Vec<ClientGroupSection> {
@@ -190,6 +190,45 @@ fn group_clients_for_table(clients: &[Client]) -> Vec<ClientGroupSection> {
     sections
 }
 
+pub const DASHBOARD_FLEET_LIMIT: usize = 20;
+
+/// Selects up to `limit` clients for the Dashboard Fleet Status card, prioritizing
+/// clients needing attention (failed/overdue/no-paths, then recent errors) and active
+/// jobs ahead of healthy idle clients so 100+ client fleets stay fast and scannable.
+pub fn select_dashboard_fleet(
+    clients: &[Client],
+    limit: usize,
+) -> (Vec<ClientGroupSection>, usize, usize) {
+    if clients.len() <= limit {
+        let count = clients.len();
+        return (group_clients_for_table(clients), count, 0);
+    }
+
+    let mut ranked: Vec<&Client> = clients.iter().collect();
+    ranked.sort_by(|a, b| {
+        let tier = |c: &Client| -> u8 {
+            if (!c.file_ok && !c.file_disabled) || c.no_backup_paths {
+                0
+            } else if c.recent_errors > 0 {
+                1
+            } else if c.active_label.is_some() {
+                2
+            } else {
+                3
+            }
+        };
+        tier(a)
+            .cmp(&tier(b))
+            .then_with(|| a.group.to_lowercase().cmp(&b.group.to_lowercase()))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    let selected: Vec<Client> = ranked.into_iter().take(limit).cloned().collect();
+    let shown = selected.len();
+    let hidden = clients.len().saturating_sub(shown);
+    (group_clients_for_table(&selected), shown, hidden)
+}
+
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct DashboardTemplate<'a> {
@@ -204,6 +243,8 @@ struct DashboardTemplate<'a> {
     notice_banner: String,
     active_jobs: &'a [ActiveJob],
     client_groups: Vec<ClientGroupSection>,
+    fleet_shown_count: usize,
+    fleet_hidden_count: usize,
     recent_activities: &'a [ActivityItem],
     storage_svg: String,
     trend_start_label: String,
@@ -1258,7 +1299,8 @@ async fn dashboard(
         .sum();
     let recent_end = store.activities.len().min(6);
     let (trend_start_label, _, trend_end_label) = trend_labels(&store.storage_series_day);
-    let client_groups = group_clients_for_table(&store.clients);
+    let (client_groups, fleet_shown_count, fleet_hidden_count) =
+        select_dashboard_fleet(&store.clients, DASHBOARD_FLEET_LIMIT);
 
     HtmlTemplate(DashboardTemplate {
         active_nav: "dashboard",
@@ -1272,6 +1314,8 @@ async fn dashboard(
         notice_banner: notice_text(q.notice.as_deref()),
         active_jobs: &store.active_jobs,
         client_groups,
+        fleet_shown_count,
+        fleet_hidden_count,
         recent_activities: &store.activities[..recent_end],
         storage_svg: render_storage_svg(&store.storage_series_day, 130.0, "dashAreaGrad"),
         trend_start_label,

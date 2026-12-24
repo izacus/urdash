@@ -143,7 +143,7 @@
             <tr class="clickable-row" data-href="/clients/{{ c.id }}" data-group-name="{{ c.group }}">
               <td>
                 <div style="display:flex;align-items:center;gap:8px">
-                  <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" aria-hidden="true"></span>
+                  <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" title="{% if c.online %}Online{% else %}Offline{% endif %}" aria-hidden="true"></span>
                   <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
                 </div>
                 <div class="faint" style="font-size:12px;margin-left:16px">{{ c.os_simple }} · v{{ c.client_version }}</div>
@@ -163,8 +163,6 @@
                     {% else %}
                       <span class="badge badge-warn" title="No recent backup within the configured backup interval">Overdue</span>
                     {% endif %}
-                  {% else if !c.online %}
-                    <span class="badge badge-neutral">Offline</span>
                   {% else if c.active_label.is_none() %}
                     <span class="badge badge-ok">Healthy</span>
                   {% endif %}
@@ -178,6 +176,12 @@
           </tbody>
         </table>
       </div>
+      {% if fleet_hidden_count > 0 %}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-top:1px solid var(--border);background:var(--bg-subtle);flex-wrap:wrap">
+        <span class="muted" style="font-size:12.5px">Showing {{ fleet_shown_count }} of {{ clients_count }} clients (prioritizing alerts &amp; active jobs) · {{ fleet_hidden_count }} more in fleet</span>
+        <a href="/clients" class="btn btn-sm">View all {{ clients_count }} clients →</a>
+      </div>
+      {% endif %}
     </div>
   </div>
 
@@ -226,6 +230,12 @@
           </tbody>
         </table>
       </div>
+      {% if fleet_hidden_count > 0 %}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-top:1px solid var(--border);background:var(--bg-subtle);flex-wrap:wrap">
+        <span class="muted" style="font-size:12.5px">Showing {{ fleet_shown_count }} of {{ clients_count }} clients (prioritizing alerts &amp; active jobs) · {{ fleet_hidden_count }} more in fleet</span>
+        <a href="/clients" class="btn btn-sm">View all {{ clients_count }} clients →</a>
+      </div>
+      {% endif %}
     </div>
   </div>
 </div>

@@ -60,6 +60,8 @@ All environment variables are prefixed with `URDASH_` and have equivalent CLI fl
 - **Live Activity Card & Adaptive Polling**: Shown when active jobs are running (progress bar, indeterminate `Indexing…` indicator when `pcdone < 0`, transferred/total, speed, ETA, queue count, Stop control). Polls every **1s** when active jobs are present and **3s** when idle.
 - **Fleet Status Table**:
   - Grouped into styled `.table-group-row` section headers by **group**, sorted by **group** then **client name**.
+  - Online/offline state is indicated by the status dot next to the client name; being **Offline** does **not** overwrite a `Healthy` backup status badge.
+  - For large fleets (`> 20` clients), Dashboard prioritizes alerts (failed/overdue/no-paths, then recent errors) and active jobs first, caps the table at 20 rows, and shows a summary footer linking to `/clients`.
   - Do **not** display "Custom override" badges anywhere outside Settings.
   - Clicking anywhere on a row navigates to `/clients/{id}` (supporting `Ctrl`/`Cmd+click` and preserving text selection).
 - **Storage Trend (14d)** SVG chart & **Recent Activities** feed.

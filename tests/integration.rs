@@ -1935,6 +1935,55 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert_eq!(latest_backup_errors(&logs, 999), 0);
     }
 
+    #[test]
+    fn dashboard_fleet_selection_scales_to_120_clients_prioritizing_alerts_and_active() {
+        use urdash::mock::MockStore;
+        use urdash::web::{select_dashboard_fleet, DASHBOARD_FLEET_LIMIT};
+
+        let template = MockStore::demo_dataset().clients[1].clone(); // healthy online Linux client
+        let mut fleet = Vec::with_capacity(120);
+        for i in 1..=120u64 {
+            let mut c = template.clone();
+            c.id = i;
+            c.name = format!("host-{i:03}");
+            c.group = if i % 2 == 0 { "Linux".into() } else { "Windows".into() };
+            c.online = i % 3 != 0;
+            c.file_ok = true;
+            c.file_disabled = false;
+            c.no_backup_paths = false;
+            c.recent_errors = 0;
+            c.active_label = None;
+
+            // 3 problem clients near the end of the alphabet
+            if i == 110 || i == 115 || i == 118 {
+                c.file_ok = false;
+                c.recent_errors = 2;
+            }
+            // 2 active clients near the end
+            if i == 112 || i == 119 {
+                c.active_label = Some("Incr file · 40%".into());
+            }
+            fleet.push(c);
+        }
+
+        let (sections, shown, hidden) = select_dashboard_fleet(&fleet, DASHBOARD_FLEET_LIMIT);
+        assert_eq!(shown, DASHBOARD_FLEET_LIMIT);
+        assert_eq!(hidden, 100);
+
+        let displayed_ids: Vec<u64> = sections
+            .iter()
+            .flat_map(|s| s.clients.iter().map(|c| c.id))
+            .collect();
+        assert_eq!(displayed_ids.len(), DASHBOARD_FLEET_LIMIT);
+        // All 3 failing clients and both active clients MUST appear in the top 20!
+        for must_show in [110, 115, 118, 112, 119] {
+            assert!(
+                displayed_ids.contains(&must_show),
+                "expected high-priority client #{must_show} to be surfaced on Dashboard"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn activity_detail_shows_changed_files_and_logs() {
         let app = build_app(Arc::new(AppState::mock_only()));
