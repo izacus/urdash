@@ -1602,10 +1602,12 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert_eq!(st, StatusCode::OK);
         assert!(client_acts_html.contains("data-href=\"/activities/50\""));
 
-        // Clicking activity #50 (pi-home incremental file backup) shows both Changed Files and Backup Log
+        // Clicking activity #50 (pi-home incremental file backup) shows Folder Size Changes, Changed Files, and Backup Log
         let (st, detail_html) = get_status_body("/activities/50").await;
         assert_eq!(st, StatusCode::OK);
         assert!(detail_html.contains("Changed Files"));
+        assert!(detail_html.contains("Folder Size Changes"));
+        assert!(detail_html.contains("var_lib_pi-home/"));
         assert!(detail_html.contains("Snapshot #50"));
         assert!(detail_html.contains("vs #43"));
         assert!(detail_html.contains("etc/caddy.conf"));

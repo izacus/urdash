@@ -5,7 +5,7 @@
 >
   <div class="card-header">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <h2 class="card-title">Changed Files</h2>
+      <h2 class="card-title">Changed Files &amp; Folders</h2>
       {% if let Some(d) = diff %}
         <span class="mono muted" style="font-size:12px">
           Snapshot #{{ d.target_backup_id }}
@@ -19,6 +19,7 @@
     </div>
     {% if let Some(d) = diff %}
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <span class="badge {% if d.net_delta_bytes > 0 %}badge-ok{% else if d.net_delta_bytes < 0 %}badge-err{% else %}badge-neutral{% endif %} mono" title="Net size change across scanned folders">Net {{ d.net_delta_human }}</span>
       <span class="badge badge-ok mono" title="Added files (+{{ d.added_bytes_human }})">+{{ d.added_files }} added</span>
       <span class="badge badge-err mono" title="Removed files (-{{ d.removed_bytes_human }})">−{{ d.removed_files }} removed</span>
       <span class="badge badge-warn mono">~{{ d.modified_files }} modified</span>
@@ -48,6 +49,63 @@
         No added, removed, or modified files were detected between this snapshot and the previous backup.
       </div>
     {% else %}
+      {% if !d.folder_summaries.is_empty() %}
+      <div style="border-bottom:1px solid var(--border)">
+        <div style="padding:10px 16px;background:var(--bg-subtle);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12.5px">Folder Size Changes ({{ d.folder_summaries.len() }})</strong>
+          <span class="muted" style="font-size:12px">Sorted by largest net size change</span>
+        </div>
+        <div class="table-wrap" style="max-height:260px;overflow-y:auto">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Folder</th>
+                <th>Changes</th>
+                <th style="text-align:right">Added / Removed</th>
+                <th style="text-align:right">Net Size Change</th>
+                <th style="text-align:right">Browse</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for f in d.folder_summaries %}
+              <tr>
+                <td class="mono" style="overflow-wrap:anywhere">
+                  <span aria-hidden="true">📁</span>
+                  <span>{% if f.path == "/" %}/{% else %}{{ f.path }}/{% endif %}</span>
+                  {% if f.partial %}
+                    <span class="badge badge-info mono" style="margin-left:6px" title="Some deeper subdirectories were not scanned">Partial</span>
+                  {% endif %}
+                </td>
+                <td class="mono nowrap" style="font-size:12px">
+                  {% if f.added_files > 0 %}<span class="diff-delta-add">+{{ f.added_files }}</span>{% endif %}
+                  {% if f.removed_files > 0 %}<span class="diff-delta-rem" style="margin-left:4px">−{{ f.removed_files }}</span>{% endif %}
+                  {% if f.modified_files > 0 %}<span class="muted" style="margin-left:4px">~{{ f.modified_files }}</span>{% endif %}
+                </td>
+                <td class="mono muted nowrap" style="text-align:right;font-size:12px">
+                  +{{ f.added_bytes_human }} / −{{ f.removed_bytes_human }}
+                </td>
+                <td class="mono nowrap" style="text-align:right">
+                  {% if f.net_delta_bytes > 0 %}
+                    <span class="diff-delta-add">{{ f.net_delta_human }}</span>
+                  {% else if f.net_delta_bytes < 0 %}
+                    <span class="diff-delta-rem">{{ f.net_delta_human }}</span>
+                  {% else %}
+                    <span class="muted">{{ f.net_delta_human }}</span>
+                  {% endif %}
+                </td>
+                <td class="nowrap" style="text-align:right">
+                  {% if client_id > 0 %}
+                    <a href="/clients/{{ client_id }}?tab=backups&amp;backup={{ d.target_backup_id }}{% if !f.encoded_path.is_empty() %}&amp;path={{ f.encoded_path }}{% endif %}" class="btn btn-sm">Open</a>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endif %}
+
       <div class="diff-toolbar">
         <div style="display:flex;gap:6px;flex-wrap:wrap" role="group" aria-label="Filter changes by type">
           <button type="button" class="btn btn-sm btn-primary" data-diff-filter="all">All ({{ d.entries.len() }})</button>
@@ -92,7 +150,7 @@
                     <span class="badge badge-neutral mono" style="margin-left:6px">{{ e.file_count }} {% if e.file_count == 1 %}file{% else %}files{% endif %}</span>
                   {% endif %}
                   {% if e.partial %}
-                    <span class="badge badge-info mono" style="margin-left:4px" title="Deeper subdirectories were not expanded due to scan limits">Truncated</span>
+                    <span class="badge badge-info mono" style="margin-left:4px" title="Deeper subdirectories were not expanded due to scan limits">Not scanned</span>
                   {% endif %}
                 {% else %}
                   <span aria-hidden="true">📄</span>
@@ -104,6 +162,10 @@
                 {% if e.kind.as_str() == "added" %}
                   <span class="diff-delta-add">{{ e.delta_human }}</span>
                 {% else if e.kind.as_str() == "removed" %}
+                  <span class="diff-delta-rem">{{ e.delta_human }}</span>
+                {% else if e.delta_bytes > 0 %}
+                  <span class="diff-delta-add">{{ e.delta_human }}</span>
+                {% else if e.delta_bytes < 0 %}
                   <span class="diff-delta-rem">{{ e.delta_human }}</span>
                 {% else %}
                   <span class="muted">{{ e.delta_human }}</span>

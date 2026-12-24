@@ -38,10 +38,10 @@ pub struct DiffLimits {
 impl Default for DiffLimits {
     fn default() -> Self {
         Self {
-            max_dirs: 400,
-            max_depth: 5,
+            max_dirs: 500,
+            max_depth: 6,
             max_duration: Duration::from_secs(10),
-            concurrency: 8,
+            concurrency: 10,
             rollup_threshold: 15,
             display_depth: 4,
             max_display_rows: 300,
@@ -98,20 +98,38 @@ pub struct DiffEntry {
 }
 
 #[derive(Debug, Clone)]
+pub struct FolderChangeSummary {
+    pub path: String,
+    pub encoded_path: String,
+    pub added_files: usize,
+    pub removed_files: usize,
+    pub modified_files: usize,
+    pub net_delta_bytes: i64,
+    pub net_delta_human: String,
+    pub added_bytes_human: String,
+    pub removed_bytes_human: String,
+    /// True if nested added/removed subdirectories under this folder were not fully scanned.
+    pub partial: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct BackupDiffResult {
     pub client_id: u64,
     pub target_backup_id: u64,
     pub target_backup_time: String,
     pub base_backup_id: Option<u64>,
     pub base_backup_time: String,
+    pub folder_summaries: Vec<FolderChangeSummary>,
     pub entries: Vec<DiffEntry>,
     pub added_files: usize,
     pub removed_files: usize,
     pub modified_files: usize,
     pub added_bytes: i64,
     pub removed_bytes: i64,
+    pub net_delta_bytes: i64,
     pub added_bytes_human: String,
     pub removed_bytes_human: String,
+    pub net_delta_human: String,
     pub dirs_scanned: usize,
     pub truncated: bool,
     pub truncated_dirs: usize,
@@ -125,7 +143,7 @@ impl BackupDiffResult {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.folder_summaries.is_empty()
     }
 }
 
@@ -415,14 +433,15 @@ fn compare_dir_entries(
     }
 }
 
-/// Collapses dense or deep folder changes into compact folder summary rows (path + file count + size)
-/// and enforces `limits.max_display_rows`.
+/// Collapses dense or deep folder changes into compact folder summary rows (path + file count + size),
+/// computes per-folder net size changes sorted by largest impact, and enforces `limits.max_display_rows`.
 fn finalize_diff(
     client_id: u64,
     target: &BackupSnapshot,
     base: Option<&BackupSnapshot>,
     raw_changes: Vec<RawFileChange>,
     truncated_dirs_list: Vec<TruncatedDir>,
+    skipped_shared_dirs: usize,
     dirs_scanned: usize,
     limits: DiffLimits,
 ) -> BackupDiffResult {
@@ -431,23 +450,53 @@ fn finalize_diff(
     let mut modified_files = 0usize;
     let mut added_bytes = 0i64;
     let mut removed_bytes = 0i64;
+    let mut net_delta_bytes = 0i64;
+
+    #[derive(Default)]
+    struct FolderAcc {
+        added_files: usize,
+        removed_files: usize,
+        modified_files: usize,
+        added_bytes: i64,
+        removed_bytes: i64,
+        net_delta_bytes: i64,
+        partial: bool,
+    }
+    let mut folder_acc: BTreeMap<String, FolderAcc> = BTreeMap::new();
 
     for c in &raw_changes {
+        let segs = depth_of(&c.path);
+        let folder_key = if segs > limits.display_depth + 1 {
+            prefix_at_depth(&c.path, limits.display_depth)
+        } else {
+            parent_folder(&c.path).to_string()
+        };
+        let acc = folder_acc.entry(folder_key).or_default();
+        acc.net_delta_bytes += c.delta_bytes;
+        net_delta_bytes += c.delta_bytes;
+
         match c.kind {
             FileChangeKind::Added => {
                 added_files += 1;
                 added_bytes += c.size_bytes.max(0);
+                acc.added_files += 1;
+                acc.added_bytes += c.size_bytes.max(0);
             }
             FileChangeKind::Removed => {
                 removed_files += 1;
                 removed_bytes += c.size_bytes.max(0);
+                acc.removed_files += 1;
+                acc.removed_bytes += c.size_bytes.max(0);
             }
             FileChangeKind::Modified => {
                 modified_files += 1;
+                acc.modified_files += 1;
                 if c.delta_bytes > 0 {
                     added_bytes += c.delta_bytes;
+                    acc.added_bytes += c.delta_bytes;
                 } else {
                     removed_bytes += c.delta_bytes.abs();
+                    acc.removed_bytes += c.delta_bytes.abs();
                 }
             }
         }
@@ -507,10 +556,16 @@ fn finalize_diff(
         }
     }
 
-    // Attach truncated (unscanned) folders so the user can see which deep/large subtrees were skipped
-    let truncated_dirs = truncated_dirs_list.len();
+    // Attach genuinely added/removed unscanned folders (never fake-modified shared folders!)
+    let truncated_changed_dirs = truncated_dirs_list.len();
     for td in truncated_dirs_list {
-        // Avoid duplicating a folder that is already represented as a folder summary of the same kind
+        let folder_key = if depth_of(&td.path) > limits.display_depth {
+            prefix_at_depth(&td.path, limits.display_depth)
+        } else {
+            td.path.clone()
+        };
+        folder_acc.entry(folder_key).or_default().partial = true;
+
         if let Some(existing) = entries
             .iter_mut()
             .find(|e| e.is_folder_summary && e.path == td.path && e.kind == td.kind)
@@ -532,8 +587,52 @@ fn finalize_diff(
         }
     }
 
-    // Sort: Added, Removed, Modified, then by path
-    entries.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.path.cmp(&b.path)));
+    let mut folder_summaries: Vec<FolderChangeSummary> = folder_acc
+        .into_iter()
+        .map(|(path, acc)| {
+            let display_path = if path.is_empty() { "/".to_string() } else { path };
+            let enc = if display_path == "/" {
+                String::new()
+            } else {
+                encode_uri_component(&display_path)
+            };
+            FolderChangeSummary {
+                path: display_path,
+                encoded_path: enc,
+                added_files: acc.added_files,
+                removed_files: acc.removed_files,
+                modified_files: acc.modified_files,
+                net_delta_bytes: acc.net_delta_bytes,
+                net_delta_human: format_signed_bytes(acc.net_delta_bytes),
+                added_bytes_human: format_bytes(acc.added_bytes),
+                removed_bytes_human: format_bytes(acc.removed_bytes),
+                partial: acc.partial,
+            }
+        })
+        .collect();
+
+    // Sort folders by largest absolute size change first, then by total changed files
+    folder_summaries.sort_by(|a, b| {
+        b.net_delta_bytes
+            .unsigned_abs()
+            .cmp(&a.net_delta_bytes.unsigned_abs())
+            .then_with(|| {
+                (b.added_files + b.removed_files + b.modified_files)
+                    .cmp(&(a.added_files + a.removed_files + a.modified_files))
+            })
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    if folder_summaries.len() > 50 {
+        folder_summaries.truncate(50);
+    }
+
+    // Sort file entries: Added, Removed, Modified, then by largest absolute size change
+    entries.sort_by(|a, b| {
+        a.kind
+            .cmp(&b.kind)
+            .then_with(|| b.delta_bytes.unsigned_abs().cmp(&a.delta_bytes.unsigned_abs()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
 
     let mut omitted_entries = 0usize;
     if entries.len() > limits.max_display_rows {
@@ -541,12 +640,13 @@ fn finalize_diff(
         entries.truncate(limits.max_display_rows);
     }
 
+    let truncated_dirs = truncated_changed_dirs + skipped_shared_dirs;
     let truncated = truncated_dirs > 0 || omitted_entries > 0;
     let note = if base.is_none() {
         "Initial baseline snapshot (no earlier file backup to compare against — showing files captured in this backup).".into()
     } else if truncated {
         format!(
-            "Scanned {dirs_scanned} folders within safety limits; {truncated_dirs} deeper or remaining folder(s) were summarized/truncated."
+            "Scanned {dirs_scanned} folders within safety limits; {truncated_dirs} deeper or remaining folder(s) were not scanned."
         )
     } else {
         String::new()
@@ -560,14 +660,17 @@ fn finalize_diff(
         base_backup_time: base
             .map(|b| b.backup_time.clone())
             .unwrap_or_else(|| "None (initial backup)".into()),
+        folder_summaries,
         entries,
         added_files,
         removed_files,
         modified_files,
         added_bytes,
         removed_bytes,
+        net_delta_bytes,
         added_bytes_human: format_bytes(added_bytes),
         removed_bytes_human: format_bytes(removed_bytes),
+        net_delta_human: format_signed_bytes(net_delta_bytes),
         dirs_scanned,
         truncated,
         truncated_dirs,
@@ -599,19 +702,26 @@ pub async fn compute_snapshot_diff_live(
 
     let mut raw_changes: Vec<RawFileChange> = Vec::new();
     let mut truncated_dirs: Vec<TruncatedDir> = Vec::new();
+    let mut skipped_shared_dirs = 0usize;
     let mut dirs_scanned = 0usize;
 
     while !queue.is_empty() {
         if dirs_scanned >= limits.max_dirs || start.elapsed() >= limits.max_duration {
-            // Drain remaining queued dirs as truncated summaries
+            // Drain remaining queued dirs: only genuinely Added/Removed dirs are emitted;
+            // shared unscanned dirs are counted in `skipped_shared_dirs` so we don't emit fake Modified rows.
             while let Some((path, mode)) = queue.pop_front() {
                 if !path.is_empty() {
-                    let kind = match mode {
-                        WalkMode::TargetOnly => FileChangeKind::Added,
-                        WalkMode::BaseOnly => FileChangeKind::Removed,
-                        WalkMode::Both => FileChangeKind::Modified,
-                    };
-                    truncated_dirs.push(TruncatedDir { path, kind });
+                    match mode {
+                        WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
+                            path,
+                            kind: FileChangeKind::Added,
+                        }),
+                        WalkMode::BaseOnly => truncated_dirs.push(TruncatedDir {
+                            path,
+                            kind: FileChangeKind::Removed,
+                        }),
+                        WalkMode::Both => skipped_shared_dirs += 1,
+                    }
                 }
             }
             break;
@@ -682,15 +792,20 @@ pub async fn compute_snapshot_diff_live(
 
             for (sub_path, sub_mode) in next_dirs {
                 if depth_of(&sub_path) > limits.max_depth {
-                    let kind = match sub_mode {
-                        WalkMode::TargetOnly => FileChangeKind::Added,
-                        WalkMode::BaseOnly => FileChangeKind::Removed,
-                        WalkMode::Both => FileChangeKind::Modified,
-                    };
-                    truncated_dirs.push(TruncatedDir {
-                        path: sub_path,
-                        kind,
-                    });
+                    match sub_mode {
+                        WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
+                            path: sub_path,
+                            kind: FileChangeKind::Added,
+                        }),
+                        WalkMode::BaseOnly => truncated_dirs.push(TruncatedDir {
+                            path: sub_path,
+                            kind: FileChangeKind::Removed,
+                        }),
+                        WalkMode::Both => skipped_shared_dirs += 1,
+                    }
+                } else if sub_mode != WalkMode::Both {
+                    // Prioritize genuinely added/removed folders so their file counts & sizes are summed first
+                    queue.push_front((sub_path, sub_mode));
                 } else {
                     queue.push_back((sub_path, sub_mode));
                 }
@@ -704,6 +819,7 @@ pub async fn compute_snapshot_diff_live(
         base,
         raw_changes,
         truncated_dirs,
+        skipped_shared_dirs,
         dirs_scanned,
         limits,
     ))
@@ -729,17 +845,23 @@ pub fn compute_snapshot_diff_mock(
 
     let mut raw_changes: Vec<RawFileChange> = Vec::new();
     let mut truncated_dirs: Vec<TruncatedDir> = Vec::new();
+    let mut skipped_shared_dirs = 0usize;
     let mut dirs_scanned = 0usize;
 
     while let Some((path, mode)) = queue.pop_front() {
         if dirs_scanned >= limits.max_dirs {
             if !path.is_empty() {
-                let kind = match mode {
-                    WalkMode::TargetOnly => FileChangeKind::Added,
-                    WalkMode::BaseOnly => FileChangeKind::Removed,
-                    WalkMode::Both => FileChangeKind::Modified,
-                };
-                truncated_dirs.push(TruncatedDir { path, kind });
+                match mode {
+                    WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
+                        path,
+                        kind: FileChangeKind::Added,
+                    }),
+                    WalkMode::BaseOnly => truncated_dirs.push(TruncatedDir {
+                        path,
+                        kind: FileChangeKind::Removed,
+                    }),
+                    WalkMode::Both => skipped_shared_dirs += 1,
+                }
             }
             continue;
         }
@@ -763,15 +885,19 @@ pub fn compute_snapshot_diff_mock(
 
         for (sub_path, sub_mode) in next_dirs {
             if depth_of(&sub_path) > limits.max_depth {
-                let kind = match sub_mode {
-                    WalkMode::TargetOnly => FileChangeKind::Added,
-                    WalkMode::BaseOnly => FileChangeKind::Removed,
-                    WalkMode::Both => FileChangeKind::Modified,
-                };
-                truncated_dirs.push(TruncatedDir {
-                    path: sub_path,
-                    kind,
-                });
+                match sub_mode {
+                    WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
+                        path: sub_path,
+                        kind: FileChangeKind::Added,
+                    }),
+                    WalkMode::BaseOnly => truncated_dirs.push(TruncatedDir {
+                        path: sub_path,
+                        kind: FileChangeKind::Removed,
+                    }),
+                    WalkMode::Both => skipped_shared_dirs += 1,
+                }
+            } else if sub_mode != WalkMode::Both {
+                queue.push_front((sub_path, sub_mode));
             } else {
                 queue.push_back((sub_path, sub_mode));
             }
@@ -784,6 +910,7 @@ pub fn compute_snapshot_diff_mock(
         base,
         raw_changes,
         truncated_dirs,
+        skipped_shared_dirs,
         dirs_scanned,
         limits,
     )
@@ -890,7 +1017,7 @@ mod tests {
             rollup_threshold: 15,
             ..DiffLimits::default()
         };
-        let diff = finalize_diff(1, &target, Some(&base), raw, Vec::new(), 5, limits);
+        let diff = finalize_diff(1, &target, Some(&base), raw, Vec::new(), 0, 5, limits);
         assert_eq!(diff.added_files, 25);
         assert_eq!(diff.added_bytes, 25 * 1024);
         assert_eq!(diff.entries.len(), 1);
@@ -898,10 +1025,13 @@ mod tests {
         assert_eq!(diff.entries[0].path, "Users/alex/Downloads");
         assert_eq!(diff.entries[0].file_count, 25);
         assert_eq!(diff.entries[0].size_bytes, 25 * 1024);
+        assert_eq!(diff.folder_summaries.len(), 1);
+        assert_eq!(diff.folder_summaries[0].path, "Users/alex/Downloads");
+        assert_eq!(diff.folder_summaries[0].net_delta_bytes, 25 * 1024);
     }
 
     #[test]
-    fn enforces_max_dirs_and_records_truncated_folders() {
+    fn enforces_max_dirs_without_emitting_fake_modified_rows() {
         let store = MockStore::demo_dataset();
         let client = store.client_by_id(1).unwrap();
         let target = store.snapshots.iter().find(|s| s.id == 41).unwrap();
@@ -914,6 +1044,7 @@ mod tests {
         let diff = compute_snapshot_diff_mock(&store, client, target, Some(base), tight);
         assert!(diff.truncated);
         assert!(diff.truncated_dirs > 0);
-        assert!(diff.entries.iter().any(|e| e.partial));
+        // Unscanned shared folders should NOT be listed as fake Modified rows with "—" size
+        assert!(!diff.entries.iter().any(|e| e.partial && e.kind == FileChangeKind::Modified));
     }
 }
