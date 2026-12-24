@@ -37,7 +37,11 @@ UrBackup's built-in web UI is a legacy client-side SPA (Bootstrap 3, jQuery, Dat
 - **Snapshot deletion (`a=backups&sa=backups`)**: File snapshots use `delete_now=<backup_id>`; image snapshots use `delete_now_image=<backup_id>`.
 - **Server settings (`a=settings&sa=general`)**: Global soft quota is stored in `global_soft_fs_quota` as a string (e.g. `"800G"`, `"95%"`, or empty/unlimited), alongside `backupfolder`, `max_sim_backups`, and `cleanup_window`. Groups are created/removed via `a=settings` with `sa=groupadd` / `sa=groupremove`. When saving settings, strip reserved RPC control keys (`a`, `sa`, `ses`, `t_clientid`, `t_group`) from user-supplied form fields.
 - **Installed server version (`GET /`)**: `a=status` only returns `curr_version_str` (the latest available release for update checks), not the installed server version. Fetch `GET /` once and parse `#server_version_full` (e.g. `2.5.39`), caching it in the API client.
-- **Downloads (`GET /x?a=download`)**: Require `clientid`, `backupid`, `path`, optional `zip=1`, and `ses`. Proxy downloads through the BFF so `ses` is never exposed in browser URLs, history, or error logs; also guard against HTTP 200 `application/json` `{"error": ...}` responses on expired sessions.
+- **Downloads & Restores (`a=backups`, NOT `a=download`/`a=start_restore`)**: UrBackup 2.5.x has no `a=download` or `a=start_restore` actions (both return `404 Not Found`). All file/folder downloads and restores route through `a=backups`:
+  - Folder/file `.ZIP` download: `GET /x?a=backups&sa=zipdl&clientid=<id>&backupid=<bid>&path=<path>&ses=<ses>`
+  - Single-file download: `GET /x?a=backups&sa=filesdl&clientid=<id>&backupid=<bid>&path=<path>&ses=<ses>`
+  - Restore to client: `POST /x?a=backups` with `sa=clientdl`, `clientid`, `backupid`, `path`, `ses` (returns `{"err": "client_not_online"}` or `{"err": "internal_error"}` on failure)
+  - Proxy downloads through the BFF so `ses` is never exposed in browser URLs, history, or error logs; also guard against HTTP 200 `application/json` `{"error": ...}` or `{"err": "access_denied"}` responses.
 - **Flexible JSON types**: Booleans are frequently returned as `0`/`1`, `"true"`/`"false"`, or JSON booleans; timestamps as integer/float/string Unix seconds. Deserializers must accept all variants.
 
 ### External Deployment Architectures (No UrBackup Modifications Required)

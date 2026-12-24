@@ -87,7 +87,7 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
         match self.0.render() {
             Ok(html) => Html(html).into_response(),
             Err(err) => {
-                eprintln!("Template render error: {err}");
+                crate::log_error!("render", "Template render error: {err}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response()
             }
         }
@@ -865,6 +865,7 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
             return Err(res);
         }
         Err(err) => {
+            crate::log_error!("web", "Upstream status hydration failed: {err}");
             return Err((
                 StatusCode::BAD_GATEWAY,
                 format!("Upstream UrBackup error: {err}"),
@@ -1704,6 +1705,11 @@ async fn client_download_get(
                 return res;
             }
             Err(err) => {
+                crate::log_error!(
+                    "download",
+                    "Failed to fetch client status before download (client_id={id}, backup={}): {err}",
+                    q.backup
+                );
                 return (StatusCode::BAD_GATEWAY, format!("Upstream UrBackup error: {err}"))
                     .into_response();
             }
@@ -1721,6 +1727,11 @@ async fn client_download_get(
                 return res;
             }
             Err(err) => {
+                crate::log_error!(
+                    "download",
+                    "Failed to fetch backups before download (client_id={id}, backup={}): {err}",
+                    q.backup
+                );
                 return (StatusCode::BAD_GATEWAY, format!("Upstream UrBackup error: {err}"))
                     .into_response();
             }
@@ -1754,7 +1765,14 @@ async fn client_download_get(
                     .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
                 res
             }
-            Err(err) => (StatusCode::BAD_GATEWAY, format!("Download failed: {err}")).into_response(),
+            Err(err) => {
+                crate::log_error!(
+                    "download",
+                    "Download failed (client_id={id}, backup={}, path=/{clean_path}, zip={as_zip}): {err}",
+                    q.backup
+                );
+                (StatusCode::BAD_GATEWAY, format!("Download failed: {err}")).into_response()
+            }
         };
     }
 

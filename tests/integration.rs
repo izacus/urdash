@@ -1007,7 +1007,9 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(calls.iter().any(|(a, b)| a == "progress" && b.get("stop_id").map(|s| s.as_str()) == Some("88")));
         assert!(calls.iter().any(|(a, b)| a == "add_client" && b.get("clientname").map(|s| s.as_str()) == Some("new-laptop")));
         assert!(calls.iter().any(|(a, b)| a == "status" && b.get("hostname").map(|s| s.as_str()) == Some("100.64.0.77")));
-        assert!(calls.iter().any(|(a, b)| a == "start_restore" && b.get("clientid").map(|s| s.as_str()) == Some("99")));
+        assert!(calls.iter().any(|(a, b)| a == "backups"
+            && b.get("sa").map(|s| s.as_str()) == Some("clientdl")
+            && b.get("clientid").map(|s| s.as_str()) == Some("99")));
         assert!(calls.iter().any(|(a, b)| a == "backups" && b.get("delete_now").map(|s| s.as_str()) == Some("41")));
         assert!(calls.iter().any(|(a, b)| a == "usage" && b.get("recalc").map(|s| s.as_str()) == Some("1")));
         assert!(calls.iter().any(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("groupadd")));

@@ -152,16 +152,26 @@ impl FakeUrBackup {
                 }
             })
             .get(|Query(q): Query<HashMap<String, String>>| async move {
-                if q.get("a").map(|s| s.as_str()) == Some("download")
-                    && q.get("ses").map(|s| s.as_str()) == Some("live_ses_ok")
-                {
+                let action = q.get("a").map(|s| s.as_str()).unwrap_or("");
+                let sa = q.get("sa").map(|s| s.as_str()).unwrap_or("");
+                if action != "backups" || (sa != "zipdl" && sa != "filesdl") {
+                    return (StatusCode::NOT_FOUND, "not found").into_response();
+                }
+                if q.get("ses").map(|s| s.as_str()) != Some("live_ses_ok") {
+                    return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+                }
+                if sa == "zipdl" {
                     (
                         [(header::CONTENT_TYPE, "application/zip")],
                         b"PK\x03\x04LIVE_ZIP_PAYLOAD".to_vec(),
                     )
                         .into_response()
                 } else {
-                    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+                    (
+                        [(header::CONTENT_TYPE, "application/octet-stream")],
+                        b"LIVE_FILE_PAYLOAD".to_vec(),
+                    )
+                        .into_response()
                 }
             }),
         );

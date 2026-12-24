@@ -771,11 +771,26 @@ impl UrBackupApi for UrBackupV25Client {
     async fn start_restore(&self, ses: &str, target: &RestoreTarget) -> Result<(), ApiError> {
         let clean_path = sanitize_path(&target.path);
         let mut req = Map::new();
+        req.insert("sa".into(), json!("clientdl"));
         req.insert("clientid".into(), json!(target.client_id));
         req.insert("backupid".into(), json!(target.backup_id));
         req.insert("path".into(), json!(clean_path));
-        req.insert("restore_file".into(), json!(!target.is_dir));
-        let _: Value = self.rpc_post("start_restore", Some(ses), req).await?;
+        let val: Value = self.rpc_post("backups", Some(ses), req).await?;
+        if let Some(err_code) = val.get("err").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            let msg = match err_code {
+                "client_not_online" => "Client is offline — cannot restore to original destination".into(),
+                "access_denied" => "Access denied by UrBackup server".into(),
+                other => format!("UrBackup restore error: {other}"),
+            };
+            crate::log_warn!(
+                "urbackup.rpc",
+                "POST {}/x?a=backups (sa=clientdl, clientid={}, backupid={}) -> {msg}",
+                self.base_url,
+                target.client_id,
+                target.backup_id
+            );
+            return Err(ApiError::ServerError(msg));
+        }
         Ok(())
     }
 
@@ -786,36 +801,83 @@ impl UrBackupApi for UrBackupV25Client {
         as_zip: bool,
     ) -> Result<(String, Vec<u8>), ApiError> {
         let url = self.build_download_url(ses, target, as_zip);
-        let redact = |msg: String| msg.replace(ses, "[REDACTED]");
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| ApiError::Http(redact(e.to_string())))?;
+        let enc_ses = encode_uri_component(ses);
+        let redact = |msg: String| msg.replace(&enc_ses, "[REDACTED]").replace(ses, "[REDACTED]");
+        let safe_url = redact(url.clone());
+
+        crate::log_debug!("urbackup.download", "GET {safe_url}");
+
+        let resp = self.http.get(&url).send().await.map_err(|e| {
+            let err_str = redact(e.to_string());
+            crate::log_error!(
+                "urbackup.download",
+                "GET {safe_url} -> network error: {err_str}"
+            );
+            ApiError::Http(err_str)
+        })?;
         let status = resp.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            return Err(ApiError::SessionExpired);
-        }
-        if !status.is_success() {
-            return Err(ApiError::Http(format!("HTTP {status} from download")));
-        }
+        let final_url = redact(resp.url().to_string());
         let ct = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .unwrap_or(if as_zip { "application/zip" } else { "application/octet-stream" })
             .to_string();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| ApiError::Http(redact(e.to_string())))?;
-        // UrBackup may return HTTP 200 with JSON {"error": 1} when the session expired
+
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            crate::log_warn!(
+                "urbackup.download",
+                "GET {safe_url} -> status={status} final={final_url} (session expired/forbidden)"
+            );
+            return Err(ApiError::SessionExpired);
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            crate::log_error!(
+                "urbackup.download",
+                "GET {safe_url} -> HTTP {status} final={final_url} content-type={ct} body={}",
+                crate::logging::body_preview(&body, 300)
+            );
+            return Err(ApiError::Http(format!("HTTP {status} from download")));
+        }
+
+        let bytes = resp.bytes().await.map_err(|e| {
+            let err_str = redact(e.to_string());
+            crate::log_error!(
+                "urbackup.download",
+                "GET {safe_url} -> body read error: {err_str}"
+            );
+            ApiError::Http(err_str)
+        })?;
+
+        crate::log_debug!(
+            "urbackup.download",
+            "GET {safe_url} -> status={status} final={final_url} content-type={ct} bytes={}",
+            bytes.len()
+        );
+
+        // UrBackup may return HTTP 200 with JSON {"error": 1} or {"err": "access_denied"}
         if ct.to_ascii_lowercase().contains("application/json")
             || (bytes.len() <= 512 && bytes.first() == Some(&b'{'))
         {
             if let Ok(text) = std::str::from_utf8(&bytes) {
-                parse_rpc_response::<Value>(text)?;
+                let val: Value = parse_rpc_response::<Value>(text).map_err(|e| {
+                    crate::log_warn!(
+                        "urbackup.download",
+                        "GET {safe_url} -> upstream JSON error: {e} [body={}]",
+                        crate::logging::body_preview(text, 300)
+                    );
+                    e
+                })?;
+                if let Some(err_code) = val.get("err").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    let msg = format!("UrBackup download error: {err_code}");
+                    crate::log_warn!(
+                        "urbackup.download",
+                        "GET {safe_url} -> {msg} [body={}]",
+                        crate::logging::body_preview(text, 300)
+                    );
+                    return Err(ApiError::ServerError(msg));
+                }
             }
         }
         Ok((ct, bytes.to_vec()))
@@ -825,9 +887,9 @@ impl UrBackupApi for UrBackupV25Client {
         let clean_path = sanitize_path(&target.path);
         let enc_path = encode_uri_component(&clean_path);
         let enc_ses = encode_uri_component(ses);
-        let zip_param = if as_zip { "&zip=1" } else { "" };
+        let sa = if as_zip { "zipdl" } else { "filesdl" };
         format!(
-            "{}/x?a=download&clientid={}&backupid={}&path={}{zip_param}&ses={enc_ses}",
+            "{}/x?a=backups&sa={sa}&clientid={}&backupid={}&path={}&ses={enc_ses}",
             self.base_url, target.client_id, target.backup_id, enc_path
         )
     }

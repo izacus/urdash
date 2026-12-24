@@ -61,7 +61,10 @@ async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
         is_dir: true,
     };
     let top_zip = client.build_download_url("live_ses_ok", &top_dir, true);
-    assert!(top_zip.contains("a=download&clientid=3&backupid=50&path=pi-home_boot&zip=1&ses=live_ses_ok"));
+    assert!(top_zip.contains("a=backups&sa=zipdl&clientid=3&backupid=50&path=pi-home_boot&ses=live_ses_ok"));
+    let (zip_ct, zip_bytes) = client.download_file("live_ses_ok", &top_dir, true).await.unwrap();
+    assert_eq!(zip_ct, "application/zip");
+    assert!(zip_bytes.starts_with(b"PK\x03\x04"));
     client.start_restore("live_ses_ok", &top_dir).await.unwrap();
 
     // 2. Sub-level folder restore & ZIP URL
@@ -72,7 +75,7 @@ async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
         is_dir: true,
     };
     let sub_zip = client.build_download_url("live_ses_ok", &sub_dir, true);
-    assert!(sub_zip.contains("path=pi-home_boot/func&zip=1"));
+    assert!(sub_zip.contains("sa=zipdl&clientid=3&backupid=50&path=pi-home_boot/func&ses=live_ses_ok"));
     client.start_restore("live_ses_ok", &sub_dir).await.unwrap();
 
     // 3. Individual file restore & direct download URL (plus spaces/special chars)
@@ -83,28 +86,30 @@ async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
         is_dir: false,
     };
     let file_url = client.build_download_url("live_ses_ok", &file, false);
-    assert!(file_url.contains("path=Users/My%20Docs/report%20%26%20notes.md&ses=live_ses_ok"));
-    assert!(!file_url.contains("zip=1"));
+    assert!(file_url.contains("a=backups&sa=filesdl&clientid=1&backupid=41&path=Users/My%20Docs/report%20%26%20notes.md&ses=live_ses_ok"));
+    let (file_ct, file_bytes) = client.download_file("live_ses_ok", &file, false).await.unwrap();
+    assert_eq!(file_ct, "application/octet-stream");
+    assert_eq!(file_bytes, b"LIVE_FILE_PAYLOAD");
     client.start_restore("live_ses_ok", &file).await.unwrap();
 
     // 4. Expired session returns SessionExpired
     let exp = client.start_restore("expired_ses", &file).await;
     assert_eq!(exp.unwrap_err(), ApiError::SessionExpired);
 
-    // Verify exact upstream RPC payloads recorded
+    // Verify exact upstream RPC payloads recorded (UrBackup 2.5.x uses a=backups&sa=clientdl)
     let recorded = fake.calls.lock().unwrap();
-    assert_eq!(recorded[0].0, "start_restore");
+    assert_eq!(recorded[0].0, "backups");
+    assert_eq!(recorded[0].1.get("sa").map(|s| s.as_str()), Some("clientdl"));
     assert_eq!(recorded[0].1.get("path").map(|s| s.as_str()), Some("pi-home_boot"));
-    assert_eq!(recorded[0].1.get("restore_file").map(|s| s.as_str()), Some("false"));
-    assert_eq!(recorded[1].0, "start_restore");
+    assert_eq!(recorded[1].0, "backups");
+    assert_eq!(recorded[1].1.get("sa").map(|s| s.as_str()), Some("clientdl"));
     assert_eq!(recorded[1].1.get("path").map(|s| s.as_str()), Some("pi-home_boot/func"));
-    assert_eq!(recorded[1].1.get("restore_file").map(|s| s.as_str()), Some("false"));
-    assert_eq!(recorded[2].0, "start_restore");
+    assert_eq!(recorded[2].0, "backups");
+    assert_eq!(recorded[2].1.get("sa").map(|s| s.as_str()), Some("clientdl"));
     assert_eq!(
         recorded[2].1.get("path").map(|s| s.as_str()),
         Some("Users/My Docs/report & notes.md")
     );
-    assert_eq!(recorded[2].1.get("restore_file").map(|s| s.as_str()), Some("true"));
 }
 
 #[tokio::test]
@@ -212,14 +217,24 @@ async fn adversarial_rpc_edge_cases_injection_download_errors_login_and_dos() {
                     ("login", "empty_ses_user") => Json(json!({
                         "success": true, "ses": ""
                     })).into_response(),
+                    ("backups", _) if body.get("sa").map(|s| s.as_str()) == Some("clientdl") => {
+                        Json(json!({ "err": "client_not_online" })).into_response()
+                    }
                     _ => Json(json!({"ok": true})).into_response(),
                 }
             })
-            .get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "application/json")],
-                    r#"{"error":1}"#,
-                )
+            .get(|Query(q): Query<HashMap<String, String>>| async move {
+                if q.get("path").map(|s| s.as_str()) == Some("denied") {
+                    (
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"err":"access_denied","errcode":"path_dl_access_denied"}"#,
+                    )
+                } else {
+                    (
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"error":1}"#,
+                    )
+                }
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -244,6 +259,37 @@ async fn adversarial_rpc_edge_cases_injection_download_errors_login_and_dos() {
         .await
         .unwrap_err();
     assert_eq!(dl_err, ApiError::SessionExpired);
+
+    // 4a-2. download_file detects HTTP 200 JSON {"err":"access_denied"} as ServerError
+    let denied_err = adv_client
+        .download_file(
+            "ok_tok",
+            &RestoreTarget {
+                client_id: 1,
+                backup_id: 41,
+                path: "denied".into(),
+                is_dir: true,
+            },
+            true,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(denied_err, ApiError::ServerError(ref m) if m.contains("access_denied")));
+
+    // 4a-3. start_restore detects {"err":"client_not_online"} as ServerError
+    let offline_restore = adv_client
+        .start_restore(
+            "ok_tok",
+            &RestoreTarget {
+                client_id: 1,
+                backup_id: 41,
+                path: "docs".into(),
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(offline_restore, ApiError::ServerError(ref m) if m.contains("offline")));
 
     // 4b. login with {"success":true,"ses":""} keeps salt.ses instead of storing ""
     let auth = adv_client.login("empty_ses_user", "pw").await.unwrap();
