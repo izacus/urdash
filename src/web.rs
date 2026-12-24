@@ -991,6 +991,16 @@ struct LiveContext {
     server_settings_map: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
+/// Returns the error count from a client's most recent backup log.
+/// If the latest backup succeeded with 0 errors, older resolved errors are ignored.
+pub fn latest_backup_errors(logs: &[LogSummary], client_id: u64) -> u32 {
+    logs.iter()
+        .filter(|l| l.client_id == client_id)
+        .max_by_key(|l| (l.backup_ts.unwrap_or(0), l.id))
+        .map(|l| l.errors)
+        .unwrap_or(0)
+}
+
 async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<LiveContext, Response> {
     let Some(api) = &state.api else {
         return Ok(LiveContext {
@@ -1102,11 +1112,7 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
                 format!("{} · {}%", job.action, job.percent)
             });
         }
-        c.recent_errors = logs
-            .iter()
-            .filter(|l| l.client_id == c.id)
-            .map(|l| l.errors)
-            .sum();
+        c.recent_errors = latest_backup_errors(&logs, c.id);
     }
 
     let host = display_server_host(headers, api.base_url());
@@ -1240,10 +1246,9 @@ async fn dashboard(
     };
 
     let recent_errors_7d: u32 = store
-        .logs
+        .clients
         .iter()
-        .filter(|l| l.within_7d)
-        .map(|l| l.errors)
+        .map(|c| latest_backup_errors(&store.logs, c.id))
         .sum();
     let recent_end = store.activities.len().min(6);
     let (trend_start_label, _, trend_end_label) = trend_labels(&store.storage_series_day);

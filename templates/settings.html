@@ -59,6 +59,12 @@
                 <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} />
                 <span>Enabled</span>
               </span>
+            {% else if f.kind == "select" %}
+              <select id="set-{{ f.key }}" name="{{ f.key }}" class="select" style="width:100%" aria-describedby="help-{{ f.key }}">
+                {% for opt in f.options %}
+                  <option value="{{ opt.0 }}" {% if f.value == opt.0 %}selected{% endif %}>{{ opt.1 }}</option>
+                {% endfor %}
+              </select>
             {% else %}
               <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" aria-describedby="help-{{ f.key }}" value="{{ f.value }}" />
             {% endif %}
@@ -204,6 +210,12 @@
                   <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} />
                   <span>Enabled</span>
                 </span>
+              {% else if f.kind == "select" %}
+                <select id="set-{{ f.key }}" name="{{ f.key }}" class="select" style="width:100%" aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>
+                  {% for opt in f.options %}
+                    <option value="{{ opt.0 }}" {% if f.value == opt.0 %}selected{% endif %}>{{ opt.1 }}</option>
+                  {% endfor %}
+                </select>
               {% else %}
                 <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" aria-describedby="help-{{ f.key }}" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
               {% endif %}

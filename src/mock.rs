@@ -84,7 +84,7 @@ impl MockStore {
                 storage_pct: 53.5,
                 active_progress: Some(11),
                 active_label: Some("Incr file · 11%".into()),
-                recent_errors: 9,
+                recent_errors: 3,
             },
             Client {
                 id: 3,
@@ -168,7 +168,7 @@ impl MockStore {
                 storage_pct: 39.9,
                 active_progress: None,
                 active_label: None,
-                recent_errors: 10,
+                recent_errors: 5,
             },
         ];
 
@@ -436,6 +436,7 @@ impl MockStore {
                     use_code: 1,
                     help: help.into(),
                     kind: kind.into(),
+                    options: Vec::new(),
                 }
             };
 
@@ -481,14 +482,28 @@ impl MockStore {
                 "When enabled, disk image backups (VHD/VHDZ) are skipped unless overridden.",
                 "bool",
             ),
-            mk_server_setting(
-                "image_file_format",
-                "Image backup format",
-                "Image Backups",
-                "vhdz",
-                "Container format for Windows/Linux volume image backups (vhd or vhdz).",
-                "text",
-            ),
+            SettingField {
+                key: "image_file_format".into(),
+                label: "Image backup format".into(),
+                category: "Image Backups".into(),
+                value: "vhdz".into(),
+                inherited_value: "vhdz".into(),
+                inherited_label: "Server default".into(),
+                source: "server".into(),
+                source_label: "Server default".into(),
+                is_overridden: false,
+                use_code: 1,
+                help: "Container format for Windows/Linux volume image backups.".into(),
+                kind: "select".into(),
+                options: vec![
+                    ("vhdz".into(), "Compressed VHD (VHDZ)".into()),
+                    ("vhd".into(), "VHD (Virtual HardDisk)".into()),
+                    ("vhdxz".into(), "Compressed VHDX (beta)".into()),
+                    ("vhdx".into(), "VHDX (beta)".into()),
+                    ("cowraw".into(), "Raw COW (Btrfs / ZFS snapshots)".into()),
+                    ("default".into(), "Default (auto)".into()),
+                ],
+            },
             mk_server_setting(
                 "exclude_files",
                 "Excluded files (wildcard patterns)",

@@ -166,7 +166,8 @@ pub struct SettingField {
     pub is_overridden: bool,
     pub use_code: u8, // UrBackup bitmask: 1=override, 2=inherited, 4=client, 3/5/6/7=merged
     pub help: String,
-    pub kind: String, // "text", "bool", "list", "schedule"
+    pub kind: String, // "text", "bool", "list", "schedule", "select"
+    pub options: Vec<(String, String)>, // (value, label) pairs when kind == "select"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

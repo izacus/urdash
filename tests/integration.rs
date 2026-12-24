@@ -1725,9 +1725,14 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             assert_eq!(last_save.1.get("default_dirs").map(|s| s.as_str()), Some("/etc;/home"));
         }
 
-        // 6. Server scope normalizes UrBackup bool "1" -> checked checkbox;
+        // 6. Server scope normalizes UrBackup bool "1" -> checked checkbox and renders image_file_format as <select>;
         //    Group & Client scopes do NOT display server-only settings (no_images / image_file_format).
         assert!(html.contains("id=\"set-no_images\"") && html.contains("checked"));
+        assert!(html.contains("<select id=\"set-image_file_format\""));
+        assert!(html.contains("<option value=\"vhdz\""));
+        assert!(html.contains("<option value=\"vhd\""));
+        assert!(html.contains("<option value=\"vhdxz\""));
+        assert!(html.contains("<option value=\"cowraw\""));
         assert!(!html_ovr.contains("id=\"set-no_images\""));
         assert!(!html_ovr.contains("id=\"set-image_file_format\""));
 
@@ -1869,6 +1874,65 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         );
         assert!(!html_cleared.contains("/usr/local/var/urbackup/data/*"));
         assert!(!html_cleared.contains("*/node_modules/*"));
+    }
+
+    #[test]
+    fn latest_backup_errors_clears_when_last_backup_is_clean() {
+        use urdash::models::LogSummary;
+        use urdash::web::latest_backup_errors;
+
+        let logs = vec![
+            // Client 1: older backup had 5 errors, newer backup cleared to 0 errors
+            LogSummary {
+                id: 10,
+                client_id: 1,
+                client_name: "c1".into(),
+                backup_time: "22.12.2026 10:00".into(),
+                backup_ts: Some(1_000),
+                errors: 5,
+                warnings: 2,
+                action: "Incremental file backup".into(),
+                within_7d: true,
+            },
+            LogSummary {
+                id: 11,
+                client_id: 1,
+                client_name: "c1".into(),
+                backup_time: "23.12.2026 10:00".into(),
+                backup_ts: Some(2_000),
+                errors: 0,
+                warnings: 0,
+                action: "Incremental file backup".into(),
+                within_7d: true,
+            },
+            // Client 2: older backup had 0 errors, latest backup failed with 3 errors
+            LogSummary {
+                id: 20,
+                client_id: 2,
+                client_name: "c2".into(),
+                backup_time: "22.12.2026 10:00".into(),
+                backup_ts: Some(1_000),
+                errors: 0,
+                warnings: 0,
+                action: "Incremental file backup".into(),
+                within_7d: true,
+            },
+            LogSummary {
+                id: 21,
+                client_id: 2,
+                client_name: "c2".into(),
+                backup_time: "23.12.2026 10:00".into(),
+                backup_ts: Some(2_000),
+                errors: 3,
+                warnings: 1,
+                action: "Full file backup".into(),
+                within_7d: true,
+            },
+        ];
+
+        assert_eq!(latest_backup_errors(&logs, 1), 0);
+        assert_eq!(latest_backup_errors(&logs, 2), 3);
+        assert_eq!(latest_backup_errors(&logs, 999), 0);
     }
 
     #[tokio::test]

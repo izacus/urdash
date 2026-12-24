@@ -56,8 +56,8 @@
 
   <a href="/logs" class="card kpi-card" style="display:flex">
     <div class="kpi-label">
-      <span>Log Alerts (7d)</span>
-      <span class="dot dot-muted" aria-hidden="true"></span>
+      <span>Latest Backup Errors</span>
+      <span class="dot {% if recent_errors_7d > 0 %}dot-warn{% else %}dot-ok{% endif %}" aria-hidden="true"></span>
     </div>
     <div class="kpi-value">{{ recent_errors_7d }} <span class="muted" style="font-size:15px">errors</span></div>
     <div class="kpi-meta" style="color:var(--accent)">Inspect recent logs →</div>

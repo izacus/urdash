@@ -109,7 +109,7 @@
                   <span class="badge badge-accent">{{ lbl }}</span>
                 {% endif %}
                 {% if c.recent_errors > 0 %}
-                  <span class="badge badge-warn">{{ c.recent_errors }} err (7d)</span>
+                  <span class="badge badge-warn">{{ c.recent_errors }} err</span>
                 {% else if c.active_label.is_none() %}
                   <span class="badge badge-ok">Ok</span>
                 {% endif %}
