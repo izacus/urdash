@@ -14,7 +14,9 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 pub fn build_self_signed_acceptor(extra_hosts: &[String]) -> Result<TlsAcceptor, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Use ring intentionally to avoid aws-lc-rs CMake/NASM build requirements on Windows & static musl.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
 
     let mut sans = vec![
         "localhost".to_string(),
@@ -36,7 +38,9 @@ pub fn build_self_signed_acceptor(extra_hosts: &[String]) -> Result<TlsAcceptor,
         certified.key_pair.serialize_der(),
     ));
 
-    let mut config = ServerConfig::builder()
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("Failed to configure rustls protocol versions: {e}"))?
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], key_der)
         .map_err(|e| format!("Failed to build rustls ServerConfig: {e}"))?;
