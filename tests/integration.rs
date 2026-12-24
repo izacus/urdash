@@ -1827,6 +1827,48 @@ use urdash::web::{build_app, parse_env_bool, AppState};
                 .expect("expected groupremove call");
             assert_eq!(grp_del.1.get("id").map(|s| s.as_str()), Some("2"));
         }
+
+        // 10. Clearing Server Defaults exclude_files to empty string persists "" and stays empty on reload
+        let r_clear = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("_scope=server&_target=&exclude_files="))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_clear.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_clear.headers().get(header::LOCATION).unwrap(),
+            "/settings?saved=ok"
+        );
+        let r_after_clear = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings?saved=ok")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_after_clear.status(), StatusCode::OK);
+        let html_cleared = String::from_utf8_lossy(
+            &r_after_clear.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(
+            html_cleared.contains("id=\"set-exclude_files\" name=\"exclude_files\" class=\"textarea\" aria-describedby=\"help-exclude_files\"></textarea>"),
+            "cleared server exclude_files must render empty after reload"
+        );
+        assert!(!html_cleared.contains("/usr/local/var/urbackup/data/*"));
+        assert!(!html_cleared.contains("*/node_modules/*"));
     }
 
     #[tokio::test]
