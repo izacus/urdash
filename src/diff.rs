@@ -163,38 +163,144 @@ impl BackupDiffResult {
     }
 }
 
-/// Bounded in-memory cache for immutable snapshot diffs, keyed by
+/// Default maximum estimated memory footprint for `DiffCache` (32 MiB).
+pub const DEFAULT_DIFF_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+struct CachedDiffEntry {
+    diff: BackupDiffResult,
+    approx_bytes: usize,
+    last_used_seq: u64,
+}
+
+struct DiffCacheState {
+    map: HashMap<(u64, u64, Option<u64>), CachedDiffEntry>,
+    total_bytes: usize,
+    seq: u64,
+}
+
+impl BackupDiffResult {
+    /// Conservative heap memory estimate for enforcing `DiffCache`'s byte budget.
+    pub fn approx_heap_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>()
+            + self.target_backup_time.capacity()
+            + self.base_backup_time.capacity()
+            + self.added_bytes_human.capacity()
+            + self.removed_bytes_human.capacity()
+            + self.net_delta_human.capacity()
+            + self.note.capacity()
+            + self.folder_summaries.capacity() * std::mem::size_of::<FolderChangeSummary>()
+            + self.entries.capacity() * std::mem::size_of::<DiffEntry>();
+        for f in &self.folder_summaries {
+            bytes += f.path.capacity()
+                + f.encoded_path.capacity()
+                + f.net_delta_human.capacity()
+                + f.added_bytes_human.capacity()
+                + f.removed_bytes_human.capacity();
+        }
+        for e in &self.entries {
+            bytes += e.path.capacity()
+                + e.encoded_path.capacity()
+                + e.size_human.capacity()
+                + e.delta_human.capacity();
+        }
+        bytes
+    }
+}
+
+/// Bounded in-memory LRU cache for immutable snapshot diffs, keyed by
 /// `(client_id, target_backup_id, base_backup_id)`.
+///
+/// Enforces both a maximum entry count (`max_entries`) and a maximum estimated
+/// memory budget (`max_bytes`).
 pub struct DiffCache {
-    inner: RwLock<HashMap<(u64, u64, Option<u64>), BackupDiffResult>>,
+    inner: RwLock<DiffCacheState>,
     max_entries: usize,
+    max_bytes: usize,
 }
 
 impl DiffCache {
     pub fn new(max_entries: usize) -> Self {
+        Self::with_limits(max_entries, DEFAULT_DIFF_CACHE_MAX_BYTES)
+    }
+
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
         Self {
-            inner: RwLock::new(HashMap::new()),
+            inner: RwLock::new(DiffCacheState {
+                map: HashMap::new(),
+                total_bytes: 0,
+                seq: 0,
+            }),
             max_entries: max_entries.max(1),
+            max_bytes: max_bytes.max(1),
         }
     }
 
-    pub fn get(&self, key: (u64, u64, Option<u64>)) -> Option<BackupDiffResult> {
+    pub fn len(&self) -> usize {
+        self.inner.read().unwrap_or_else(|e| e.into_inner()).map.len()
+    }
+
+    pub fn approx_bytes(&self) -> usize {
         self.inner
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .cloned()
+            .total_bytes
     }
 
-    pub fn insert(&self, key: (u64, u64, Option<u64>), val: BackupDiffResult) {
-        let mut map = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if map.len() >= self.max_entries && !map.contains_key(&key) {
-            // Simple eviction: drop one existing key to keep memory bounded
-            if let Some(evict_key) = map.keys().next().copied() {
-                map.remove(&evict_key);
+    pub fn get(&self, key: (u64, u64, Option<u64>)) -> Option<BackupDiffResult> {
+        let mut state = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        state.seq = state.seq.wrapping_add(1);
+        let seq = state.seq;
+        if let Some(entry) = state.map.get_mut(&key) {
+            entry.last_used_seq = seq;
+            return Some(entry.diff.clone());
+        }
+        None
+    }
+
+    pub fn insert(&self, key: (u64, u64, Option<u64>), mut val: BackupDiffResult) {
+        val.entries.shrink_to_fit();
+        val.folder_summaries.shrink_to_fit();
+        let entry_bytes = val.approx_heap_bytes();
+        let mut state = self.inner.write().unwrap_or_else(|e| e.into_inner());
+
+        // Remove any previous value for this key first so accounting stays exact
+        if let Some(old) = state.map.remove(&key) {
+            state.total_bytes = state.total_bytes.saturating_sub(old.approx_bytes);
+        }
+
+        // Refuse to cache a single entry larger than the entire byte budget
+        if entry_bytes > self.max_bytes {
+            return;
+        }
+
+        // Evict least-recently-used entries until both entry count and byte budget have room
+        while state.map.len() >= self.max_entries
+            || state.total_bytes.saturating_add(entry_bytes) > self.max_bytes
+        {
+            let Some(evict_key) = state
+                .map
+                .iter()
+                .min_by_key(|(_, e)| e.last_used_seq)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            if let Some(removed) = state.map.remove(&evict_key) {
+                state.total_bytes = state.total_bytes.saturating_sub(removed.approx_bytes);
             }
         }
-        map.insert(key, val);
+
+        state.seq = state.seq.wrapping_add(1);
+        let seq = state.seq;
+        state.total_bytes = state.total_bytes.saturating_add(entry_bytes);
+        state.map.insert(
+            key,
+            CachedDiffEntry {
+                diff: val,
+                approx_bytes: entry_bytes,
+                last_used_seq: seq,
+            },
+        );
     }
 }
 
@@ -1116,5 +1222,75 @@ mod tests {
         assert!(diff.truncated_dirs > 0);
         // Unscanned shared folders should NOT be listed as fake Modified rows with "—" size
         assert!(!diff.entries.iter().any(|e| e.partial && e.kind == FileChangeKind::Modified));
+    }
+
+    #[test]
+    fn diff_cache_enforces_entry_cap_and_lru_eviction() {
+        let store = MockStore::demo_dataset();
+        let client = store.client_by_id(1).unwrap();
+        let target = store.snapshots.iter().find(|s| s.id == 41).unwrap();
+        let base = store.snapshots.iter().find(|s| s.id == 38).unwrap();
+        let sample = compute_snapshot_diff_mock(&store, client, target, Some(base), DiffLimits::default());
+
+        let cache = DiffCache::with_limits(3, DEFAULT_DIFF_CACHE_MAX_BYTES);
+        cache.insert((1, 1, None), sample.clone());
+        cache.insert((1, 2, None), sample.clone());
+        cache.insert((1, 3, None), sample.clone());
+        assert_eq!(cache.len(), 3);
+
+        // Touch key (1, 1, None) so (1, 2, None) becomes the least-recently-used entry
+        assert!(cache.get((1, 1, None)).is_some());
+
+        // Inserting a 4th key must evict (1, 2, None) and keep len() == 3
+        cache.insert((1, 4, None), sample.clone());
+        assert_eq!(cache.len(), 3);
+        assert!(cache.get((1, 2, None)).is_none());
+        assert!(cache.get((1, 1, None)).is_some());
+        assert!(cache.get((1, 3, None)).is_some());
+        assert!(cache.get((1, 4, None)).is_some());
+
+        // Overwriting an existing key must not grow len() or leak approx_bytes()
+        let bytes_before = cache.approx_bytes();
+        cache.insert((1, 4, None), sample.clone());
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.approx_bytes(), bytes_before);
+    }
+
+    #[test]
+    fn diff_cache_enforces_byte_budget_and_skips_oversized_entries() {
+        let store = MockStore::demo_dataset();
+        let client = store.client_by_id(1).unwrap();
+        let target = store.snapshots.iter().find(|s| s.id == 41).unwrap();
+        let base = store.snapshots.iter().find(|s| s.id == 38).unwrap();
+        let mut sample = compute_snapshot_diff_mock(&store, client, target, Some(base), DiffLimits::default());
+        sample.entries.shrink_to_fit();
+        sample.folder_summaries.shrink_to_fit();
+        let one_size = sample.approx_heap_bytes();
+        assert!(one_size > 0);
+
+        // Budget allows at most 2 copies even though max_entries is 100
+        let budget = one_size * 2 + 16;
+        let cache = DiffCache::with_limits(100, budget);
+        for id in 1..=10 {
+            cache.insert((1, id, None), sample.clone());
+            assert!(
+                cache.approx_bytes() <= budget,
+                "cache bytes {} exceeded budget {}",
+                cache.approx_bytes(),
+                budget
+            );
+            assert!(cache.len() <= 2);
+        }
+        assert_eq!(cache.len(), 2);
+        // Only the 2 most recently inserted entries remain
+        assert!(cache.get((1, 9, None)).is_some());
+        assert!(cache.get((1, 10, None)).is_some());
+        assert!(cache.get((1, 1, None)).is_none());
+
+        // An entry larger than the entire budget is not cached at all
+        let tiny_cache = DiffCache::with_limits(10, one_size.saturating_sub(1));
+        tiny_cache.insert((1, 1, None), sample);
+        assert_eq!(tiny_cache.len(), 0);
+        assert_eq!(tiny_cache.approx_bytes(), 0);
     }
 }

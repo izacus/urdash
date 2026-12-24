@@ -105,6 +105,13 @@ impl SessionStore {
         let mut guard = self.sessions.write().unwrap_or_else(|e| e.into_inner());
         guard.remove(cookie_id);
     }
+
+    pub fn len(&self) -> usize {
+        self.sessions
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
 }
 
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -245,5 +252,31 @@ mod tests {
         assert!(store.get(&cid).is_some());
         std::thread::sleep(Duration::from_millis(40));
         assert!(store.get(&cid).is_none());
+    }
+
+    #[test]
+    fn session_store_enforces_max_sessions_cap() {
+        let store = SessionStore::new();
+        let mut first_id = String::new();
+        let mut last_id = String::new();
+        for i in 0..(MAX_SESSIONS + 25) {
+            let cid = store.insert(AuthSession {
+                ses: format!("ses_{i}"),
+                username: "admin".into(),
+            });
+            if i == 0 {
+                first_id = cid.clone();
+            }
+            last_id = cid;
+            assert!(
+                store.len() <= MAX_SESSIONS,
+                "session store len {} exceeded MAX_SESSIONS {}",
+                store.len(),
+                MAX_SESSIONS
+            );
+        }
+        assert_eq!(store.len(), MAX_SESSIONS);
+        assert!(store.get(&first_id).is_none(), "oldest session should have been evicted");
+        assert!(store.get(&last_id).is_some(), "newest session should remain");
     }
 }

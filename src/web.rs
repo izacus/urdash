@@ -44,7 +44,7 @@ impl AppState {
             mock: MockStore::demo_dataset(),
             api: None,
             sessions: Arc::new(SessionStore::new()),
-            diff_cache: DiffCache::new(64),
+            diff_cache: DiffCache::new(256),
             server_tls: false,
             trusted_proxies: Vec::new(),
         }
@@ -71,7 +71,7 @@ impl AppState {
             mock: MockStore::demo_dataset(),
             api,
             sessions,
-            diff_cache: DiffCache::new(64),
+            diff_cache: DiffCache::new(256),
             server_tls,
             trusted_proxies: Vec::new(),
         }
