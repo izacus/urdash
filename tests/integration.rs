@@ -1568,3 +1568,64 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(settings.contains("<nav class=\"tabs\" aria-label=\"Settings scope\">"));
         assert!(settings.contains("aria-describedby=\"help-"));
     }
+
+    #[tokio::test]
+    async fn activity_detail_shows_changed_files_and_logs() {
+        let app = build_app(Arc::new(AppState::mock_only()));
+
+        let get_status_body = |uri: &'static str| {
+            let app = app.clone();
+            async move {
+                let r = app
+                    .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                let status = r.status();
+                let body = String::from_utf8_lossy(
+                    &r.into_body().collect().await.unwrap().to_bytes(),
+                )
+                .to_string();
+                (status, body)
+            }
+        };
+
+        // Activity rows are clickable on /activities, /, and /clients/:id?tab=activities
+        let (st, acts_html) = get_status_body("/activities").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(acts_html.contains("data-href=\"/activities/50\""));
+
+        let (st, dash_html) = get_status_body("/").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(dash_html.contains("data-href=\"/activities/50\""));
+
+        let (st, client_acts_html) = get_status_body("/clients/3?tab=activities").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(client_acts_html.contains("data-href=\"/activities/50\""));
+
+        // Clicking activity #50 (pi-home incremental file backup) shows both Changed Files and Backup Log
+        let (st, detail_html) = get_status_body("/activities/50").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(detail_html.contains("Changed Files"));
+        assert!(detail_html.contains("Snapshot #50"));
+        assert!(detail_html.contains("vs #43"));
+        assert!(detail_html.contains("etc/caddy.conf"));
+        assert!(detail_html.contains("etc/old-nginx.conf"));
+        assert!(detail_html.contains("var_lib_pi-home/state.db"));
+        assert!(detail_html.contains("Backup Log"));
+        assert!(detail_html.contains("Incremental file backup succeeded cleanly"));
+
+        // Async diff partial endpoint returns the diff panel
+        let (st, diff_partial) = get_status_body("/activities/50/diff").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(diff_partial.contains("id=\"activity-diff-panel\""));
+        assert!(diff_partial.contains("etc/caddy.conf"));
+
+        // Deletion activity (#42) explains why no file diff applies
+        let (st, del_html) = get_status_body("/activities/42").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(del_html.contains("Retention cleanup deletions"));
+
+        // Unknown activity returns 404
+        let (st, _) = get_status_body("/activities/999999").await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    }

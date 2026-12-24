@@ -198,10 +198,10 @@
         <table class="data-table">
           <tbody>
             {% for a in recent_activities %}
-            <tr>
+            <tr class="clickable-row" data-href="/activities/{{ a.id }}">
               <td>
                 <a href="/clients/{{ a.client_id }}" class="cell-link">{{ a.client_name }}</a>
-                <div class="muted" style="font-size:12px">{{ a.action }}</div>
+                <div class="muted" style="font-size:12px"><a href="/activities/{{ a.id }}" style="color:inherit;text-decoration:none">{{ a.action }}</a></div>
               </td>
               <td class="mono nowrap" style="text-align:right;font-size:12px">
                 {% if a.is_deletion %}

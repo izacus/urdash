@@ -429,7 +429,9 @@ impl UrBackupApi for UrBackupV25Client {
                     action: action_label,
                     details: if a.details.is_empty() { "—".into() } else { a.details },
                     started_at: fmt_unix(a.backuptime),
+                    started_ts: a.backuptime,
                     duration: format!("{} min", a.duration / 60),
+                    duration_secs: a.duration,
                     storage_delta: if is_restore {
                         "—".into()
                     } else if signed_bytes > 0 {
@@ -439,6 +441,8 @@ impl UrBackupApi for UrBackupV25Client {
                     },
                     is_deletion,
                     is_restore,
+                    is_image: a.image || a.action == 3 || a.action == 4 || a.action == 10,
+                    is_incremental: a.incremental || a.action == 1 || a.action == 3 || a.action == 5 || a.action == 7,
                 }
             })
             .collect();
@@ -459,6 +463,7 @@ impl UrBackupApi for UrBackupV25Client {
                 id: b.id,
                 client_id,
                 backup_time: fmt_unix(b.backuptime),
+                backup_ts: b.backuptime,
                 kind: "file".into(),
                 volume: String::new(),
                 incremental: b.incremental,
@@ -473,6 +478,7 @@ impl UrBackupApi for UrBackupV25Client {
                 id: img.id,
                 client_id,
                 backup_time: fmt_unix(img.backuptime),
+                backup_ts: img.backuptime,
                 kind: "image".into(),
                 volume: img.letter,
                 incremental: img.incremental,
@@ -514,9 +520,11 @@ impl UrBackupApi for UrBackupV25Client {
                     encoded_path: encode_uri_component(&full_path),
                     path: full_path,
                     is_dir: f.dir,
+                    size_bytes: if f.dir { 0 } else { f.size },
                     size_human: if f.dir { "—".into() } else { format_bytes(f.size) },
                     created: fmt_unix(f.creat),
                     modified: fmt_unix(f.lm),
+                    modified_ts: f.lm,
                     accessed: fmt_unix(f.access),
                 }
             })
@@ -562,6 +570,7 @@ impl UrBackupApi for UrBackupV25Client {
                     client_id: l.clientid,
                     client_name: l.name,
                     backup_time: fmt_unix(l.time),
+                    backup_ts: l.time,
                     errors: l.errors,
                     warnings: l.warnings,
                     action,

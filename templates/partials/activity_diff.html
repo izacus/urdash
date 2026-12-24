@@ -1,0 +1,140 @@
+<div
+  id="activity-diff-panel"
+  class="card"
+  {% if diff_loading %}data-activity-diff-url="/activities/{{ activity_id }}/diff"{% endif %}
+>
+  <div class="card-header">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 class="card-title">Changed Files</h2>
+      {% if let Some(d) = diff %}
+        <span class="mono muted" style="font-size:12px">
+          Snapshot #{{ d.target_backup_id }}
+          {% if let Some(bid) = d.base_backup_id %}
+            vs #{{ bid }}
+          {% else %}
+            (initial baseline)
+          {% endif %}
+        </span>
+      {% endif %}
+    </div>
+    {% if let Some(d) = diff %}
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <span class="badge badge-ok mono" title="Added files (+{{ d.added_bytes_human }})">+{{ d.added_files }} added</span>
+      <span class="badge badge-err mono" title="Removed files (-{{ d.removed_bytes_human }})">−{{ d.removed_files }} removed</span>
+      <span class="badge badge-warn mono">~{{ d.modified_files }} modified</span>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if diff_loading %}
+    <div class="card-pad" style="display:flex;flex-direction:column;gap:10px">
+      <div class="progress-track" aria-label="Comparing backup snapshots"><div class="progress-fill indeterminate"></div></div>
+      <div class="muted" style="font-size:13px">
+        Comparing this backup snapshot against the previous snapshot (logs are already loaded below)…
+      </div>
+    </div>
+  {% else if let Some(d) = diff %}
+    {% if !d.note.is_empty() %}
+    <div class="diff-notice">
+      <span>{{ d.note }}</span>
+      {% if d.omitted_entries > 0 %}
+        <span class="mono"> ({{ d.omitted_entries }} additional rows omitted)</span>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if d.is_empty() %}
+      <div class="card-pad muted" style="font-size:13px">
+        No added, removed, or modified files were detected between this snapshot and the previous backup.
+      </div>
+    {% else %}
+      <div class="diff-toolbar">
+        <div style="display:flex;gap:6px;flex-wrap:wrap" role="group" aria-label="Filter changes by type">
+          <button type="button" class="btn btn-sm btn-primary" data-diff-filter="all">All ({{ d.entries.len() }})</button>
+          <button type="button" class="btn btn-sm" data-diff-filter="added">Added ({{ d.added_files }})</button>
+          <button type="button" class="btn btn-sm" data-diff-filter="removed">Removed ({{ d.removed_files }})</button>
+          <button type="button" class="btn btn-sm" data-diff-filter="modified">Modified ({{ d.modified_files }})</button>
+        </div>
+        <input
+          type="search"
+          class="input"
+          placeholder="Filter paths…"
+          data-diff-search
+          aria-label="Filter changed file paths"
+          style="min-width:200px;padding:4px 10px;font-size:12.5px"
+        />
+      </div>
+
+      <div class="table-wrap" style="max-height:420px;overflow-y:auto">
+        <table id="activity-diff-table" class="data-table">
+          <thead>
+            <tr>
+              <th style="width:92px">Change</th>
+              <th>Path</th>
+              <th style="text-align:right">Size</th>
+              <th style="text-align:right">Delta</th>
+              <th style="text-align:right">Browse</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in d.entries %}
+            <tr class="diff-row diff-{{ e.kind.as_str() }}" data-diff-kind="{{ e.kind.as_str() }}">
+              <td class="nowrap">
+                <span class="badge {% if e.kind.as_str() == "added" %}badge-ok{% else if e.kind.as_str() == "removed" %}badge-err{% else %}badge-warn{% endif %} mono">
+                  {{ e.kind.symbol() }} {{ e.kind.label() }}
+                </span>
+              </td>
+              <td class="mono" style="overflow-wrap:anywhere">
+                {% if e.is_folder_summary %}
+                  <span aria-hidden="true">📁</span>
+                  <span>{{ e.path }}/</span>
+                  {% if e.file_count > 0 %}
+                    <span class="badge badge-neutral mono" style="margin-left:6px">{{ e.file_count }} {% if e.file_count == 1 %}file{% else %}files{% endif %}</span>
+                  {% endif %}
+                  {% if e.partial %}
+                    <span class="badge badge-info mono" style="margin-left:4px" title="Deeper subdirectories were not expanded due to scan limits">Truncated</span>
+                  {% endif %}
+                {% else %}
+                  <span aria-hidden="true">📄</span>
+                  <span>{{ e.path }}</span>
+                {% endif %}
+              </td>
+              <td class="mono muted nowrap" style="text-align:right">{{ e.size_human }}</td>
+              <td class="mono nowrap" style="text-align:right">
+                {% if e.kind.as_str() == "added" %}
+                  <span class="diff-delta-add">{{ e.delta_human }}</span>
+                {% else if e.kind.as_str() == "removed" %}
+                  <span class="diff-delta-rem">{{ e.delta_human }}</span>
+                {% else %}
+                  <span class="muted">{{ e.delta_human }}</span>
+                {% endif %}
+              </td>
+              <td class="nowrap" style="text-align:right">
+                {% if e.kind.as_str() != "removed" && client_id > 0 %}
+                  {% if e.is_folder_summary %}
+                    <a href="/clients/{{ client_id }}?tab=backups&amp;backup={{ d.target_backup_id }}&amp;path={{ e.encoded_path }}" class="btn btn-sm">Open</a>
+                  {% else %}
+                    <a href="/clients/{{ client_id }}/download?backup={{ d.target_backup_id }}&amp;path={{ e.encoded_path }}&amp;zip=0" class="btn btn-sm" title="Download file from snapshot #{{ d.target_backup_id }}">File</a>
+                  {% endif %}
+                {% else if let Some(bid) = d.base_backup_id %}
+                  {% if client_id > 0 %}
+                    {% if e.is_folder_summary %}
+                      <a href="/clients/{{ client_id }}?tab=backups&amp;backup={{ bid }}&amp;path={{ e.encoded_path }}" class="btn btn-sm" title="Browse removed folder in previous snapshot #{{ bid }}">Prev</a>
+                    {% else %}
+                      <a href="/clients/{{ client_id }}/download?backup={{ bid }}&amp;path={{ e.encoded_path }}&amp;zip=0" class="btn btn-sm" title="Download removed file from previous snapshot #{{ bid }}">Prev File</a>
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="card-pad muted" style="font-size:13px">
+      {{ diff_unavailable_reason }}
+    </div>
+  {% endif %}
+</div>

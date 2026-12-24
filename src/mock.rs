@@ -196,10 +196,14 @@ impl MockStore {
                 action: "Incremental file backup (failed)".into(),
                 details: "Path too long (code 36)".into(),
                 started_at: "23/12/26 12:28".into(),
+                started_ts: Some(1_798_028_880),
                 duration: "8 min".into(),
+                duration_secs: 480,
                 storage_delta: "0 B".into(),
                 is_deletion: false,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 42,
@@ -208,10 +212,14 @@ impl MockStore {
                 action: "Deleting incremental file backup".into(),
                 details: "Retention cleanup".into(),
                 started_at: "23/12/26 01:03".into(),
+                started_ts: Some(1_797_987_780),
                 duration: "0 min".into(),
+                duration_secs: 18,
                 storage_delta: "-54.39 MB".into(),
                 is_deletion: true,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 53,
@@ -220,10 +228,14 @@ impl MockStore {
                 action: "Deleting incremental file backup".into(),
                 details: "Retention cleanup".into(),
                 started_at: "23/12/26 01:03".into(),
+                started_ts: Some(1_797_987_780),
                 duration: "0 min".into(),
+                duration_secs: 12,
                 storage_delta: "-43.90 MB".into(),
                 is_deletion: true,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 56,
@@ -232,10 +244,14 @@ impl MockStore {
                 action: "Resumed incremental file backup".into(),
                 details: "Scheduled run".into(),
                 started_at: "22/12/26 22:14".into(),
+                started_ts: Some(1_797_977_640),
                 duration: "3 min".into(),
+                duration_secs: 180,
                 storage_delta: "+120.67 MB".into(),
                 is_deletion: false,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 52,
@@ -244,10 +260,14 @@ impl MockStore {
                 action: "Incremental file backup".into(),
                 details: "Scheduled run".into(),
                 started_at: "22/12/26 19:48".into(),
+                started_ts: Some(1_797_968_880),
                 duration: "1 min".into(),
+                duration_secs: 60,
                 storage_delta: "+157.40 MB".into(),
                 is_deletion: false,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 50,
@@ -256,10 +276,14 @@ impl MockStore {
                 action: "Incremental file backup".into(),
                 details: "Scheduled run".into(),
                 started_at: "22/12/26 19:29".into(),
+                started_ts: Some(1_797_967_740),
                 duration: "1 min".into(),
+                duration_secs: 60,
                 storage_delta: "+267.29 MB".into(),
                 is_deletion: false,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 41,
@@ -268,10 +292,14 @@ impl MockStore {
                 action: "Incremental file backup".into(),
                 details: "Scheduled run".into(),
                 started_at: "21/12/26 12:30".into(),
+                started_ts: Some(1_797_856_200),
                 duration: "8 min".into(),
+                duration_secs: 480,
                 storage_delta: "+571.02 MB".into(),
                 is_deletion: false,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 38,
@@ -280,10 +308,14 @@ impl MockStore {
                 action: "Incremental file backup".into(),
                 details: "Scheduled run".into(),
                 started_at: "20/12/26 00:49".into(),
+                started_ts: Some(1_797_727_740),
                 duration: "10 min".into(),
+                duration_secs: 600,
                 storage_delta: "+1.35 GB".into(),
                 is_deletion: false,
                 is_restore: false,
+                is_image: false,
+                is_incremental: true,
             },
             ActivityItem {
                 id: 2,
@@ -292,10 +324,14 @@ impl MockStore {
                 action: "File restore".into(),
                 details: "Path: Users/alex/.gemini".into(),
                 started_at: "18/12/26 23:02".into(),
+                started_ts: Some(1_797_634_920),
                 duration: "11 min".into(),
+                duration_secs: 660,
                 storage_delta: "—".into(),
                 is_deletion: false,
                 is_restore: true,
+                is_image: false,
+                is_incremental: false,
             },
             ActivityItem {
                 id: 1,
@@ -304,40 +340,44 @@ impl MockStore {
                 action: "File restore".into(),
                 details: "Path: Users/alex/.antigravity".into(),
                 started_at: "18/12/26 23:02".into(),
+                started_ts: Some(1_797_634_920),
                 duration: "1 min".into(),
+                duration_secs: 60,
                 storage_delta: "—".into(),
                 is_deletion: false,
                 is_restore: true,
+                is_image: false,
+                is_incremental: false,
             },
         ];
 
         let snapshots = vec![
             // pi-home (ID 3)
-            BackupSnapshot { id: 50, client_id: 3, backup_time: "22/12/26 19:29".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "267.29 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 43, client_id: 3, backup_time: "21/12/26 19:24".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "222.25 MB".into(), archived: false, can_delete: true },
-            BackupSnapshot { id: 39, client_id: 3, backup_time: "20/12/26 19:22".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "212.32 MB".into(), archived: false, can_delete: true },
-            BackupSnapshot { id: 21, client_id: 3, backup_time: "15/12/26 19:13".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "2.17 GB".into(), archived: true, can_delete: true },
+            BackupSnapshot { id: 50, client_id: 3, backup_time: "22/12/26 19:29".into(), backup_ts: Some(1_797_967_740), kind: "file".into(), volume: "".into(), incremental: true, size_human: "267.29 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 43, client_id: 3, backup_time: "21/12/26 19:24".into(), backup_ts: Some(1_797_881_040), kind: "file".into(), volume: "".into(), incremental: true, size_human: "222.25 MB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 39, client_id: 3, backup_time: "20/12/26 19:22".into(), backup_ts: Some(1_797_794_520), kind: "file".into(), volume: "".into(), incremental: true, size_human: "212.32 MB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 21, client_id: 3, backup_time: "15/12/26 19:13".into(), backup_ts: Some(1_797_361_980), kind: "file".into(), volume: "".into(), incremental: false, size_human: "2.17 GB".into(), archived: true, can_delete: true },
             // laptop-01 (ID 1)
-            BackupSnapshot { id: 41, client_id: 1, backup_time: "21/12/26 12:30".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "571.02 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 38, client_id: 1, backup_time: "20/12/26 00:49".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "1.35 GB".into(), archived: false, can_delete: true },
-            BackupSnapshot { id: 19, client_id: 1, backup_time: "11/12/26 09:37".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "74.20 GB".into(), archived: true, can_delete: true },
+            BackupSnapshot { id: 41, client_id: 1, backup_time: "21/12/26 12:30".into(), backup_ts: Some(1_797_856_200), kind: "file".into(), volume: "".into(), incremental: true, size_human: "571.02 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 38, client_id: 1, backup_time: "20/12/26 00:49".into(), backup_ts: Some(1_797_727_740), kind: "file".into(), volume: "".into(), incremental: true, size_human: "1.35 GB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 19, client_id: 1, backup_time: "11/12/26 09:37".into(), backup_ts: Some(1_796_981_820), kind: "file".into(), volume: "".into(), incremental: false, size_human: "74.20 GB".into(), archived: true, can_delete: true },
             // web-srv-01 (ID 4)
-            BackupSnapshot { id: 52, client_id: 4, backup_time: "22/12/26 19:48".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "157.40 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 24, client_id: 4, backup_time: "15/12/26 19:34".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "4.82 GB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 52, client_id: 4, backup_time: "22/12/26 19:48".into(), backup_ts: Some(1_797_968_880), kind: "file".into(), volume: "".into(), incremental: true, size_human: "157.40 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 24, client_id: 4, backup_time: "15/12/26 19:34".into(), backup_ts: Some(1_797_363_240), kind: "file".into(), volume: "".into(), incremental: false, size_human: "4.82 GB".into(), archived: false, can_delete: true },
             // workstation-02 (ID 2)
-            BackupSnapshot { id: 56, client_id: 2, backup_time: "22/12/26 22:14".into(), kind: "file".into(), volume: "".into(), incremental: true, size_human: "120.67 MB".into(), archived: false, can_delete: false },
-            BackupSnapshot { id: 31, client_id: 2, backup_time: "16/12/26 21:05".into(), kind: "file".into(), volume: "".into(), incremental: false, size_human: "56.10 GB".into(), archived: false, can_delete: true },
+            BackupSnapshot { id: 56, client_id: 2, backup_time: "22/12/26 22:14".into(), backup_ts: Some(1_797_977_640), kind: "file".into(), volume: "".into(), incremental: true, size_human: "120.67 MB".into(), archived: false, can_delete: false },
+            BackupSnapshot { id: 31, client_id: 2, backup_time: "16/12/26 21:05".into(), backup_ts: Some(1_797_455_100), kind: "file".into(), volume: "".into(), incremental: false, size_human: "56.10 GB".into(), archived: false, can_delete: true },
         ];
 
         let logs = vec![
-            LogSummary { id: 101, client_id: 1, client_name: "laptop-01".into(), backup_time: "23/12/26 12:36".into(), errors: 3, warnings: 2, action: "Incremental file backup".into(), within_7d: true },
-            LogSummary { id: 102, client_id: 2, client_name: "workstation-02".into(), backup_time: "22/12/26 22:14".into(), errors: 5, warnings: 1, action: "Resumed incremental file backup".into(), within_7d: true },
-            LogSummary { id: 103, client_id: 1, client_name: "laptop-01".into(), backup_time: "22/12/26 20:53".into(), errors: 6, warnings: 4, action: "Incremental file backup".into(), within_7d: true },
-            LogSummary { id: 108, client_id: 3, client_name: "pi-home".into(), backup_time: "22/12/26 19:29".into(), errors: 0, warnings: 0, action: "Incremental file backup".into(), within_7d: true },
-            LogSummary { id: 104, client_id: 2, client_name: "workstation-02".into(), backup_time: "21/12/26 17:56".into(), errors: 5, warnings: 0, action: "Incremental file backup".into(), within_7d: true },
-            LogSummary { id: 105, client_id: 4, client_name: "web-srv-01".into(), backup_time: "15/12/26 19:34".into(), errors: 2, warnings: 0, action: "Full file backup".into(), within_7d: false },
-            LogSummary { id: 106, client_id: 3, client_name: "pi-home".into(), backup_time: "15/12/26 18:55".into(), errors: 3, warnings: 0, action: "Full file backup".into(), within_7d: false },
-            LogSummary { id: 107, client_id: 1, client_name: "laptop-01".into(), backup_time: "11/12/26 09:37".into(), errors: 2, warnings: 374, action: "Resumed full file backup".into(), within_7d: false },
+            LogSummary { id: 101, client_id: 1, client_name: "laptop-01".into(), backup_time: "23/12/26 12:36".into(), backup_ts: Some(1_798_029_360), errors: 3, warnings: 2, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 102, client_id: 2, client_name: "workstation-02".into(), backup_time: "22/12/26 22:14".into(), backup_ts: Some(1_797_977_640), errors: 5, warnings: 1, action: "Resumed incremental file backup".into(), within_7d: true },
+            LogSummary { id: 103, client_id: 1, client_name: "laptop-01".into(), backup_time: "22/12/26 20:53".into(), backup_ts: Some(1_797_972_780), errors: 6, warnings: 4, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 108, client_id: 3, client_name: "pi-home".into(), backup_time: "22/12/26 19:29".into(), backup_ts: Some(1_797_967_740), errors: 0, warnings: 0, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 104, client_id: 2, client_name: "workstation-02".into(), backup_time: "21/12/26 17:56".into(), backup_ts: Some(1_797_875_760), errors: 5, warnings: 0, action: "Incremental file backup".into(), within_7d: true },
+            LogSummary { id: 105, client_id: 4, client_name: "web-srv-01".into(), backup_time: "15/12/26 19:34".into(), backup_ts: Some(1_797_363_240), errors: 2, warnings: 0, action: "Full file backup".into(), within_7d: false },
+            LogSummary { id: 106, client_id: 3, client_name: "pi-home".into(), backup_time: "15/12/26 18:55".into(), backup_ts: Some(1_797_360_900), errors: 3, warnings: 0, action: "Full file backup".into(), within_7d: false },
+            LogSummary { id: 107, client_id: 1, client_name: "laptop-01".into(), backup_time: "11/12/26 09:37".into(), backup_ts: Some(1_796_981_820), errors: 2, warnings: 374, action: "Resumed full file backup".into(), within_7d: false },
         ];
 
         let storage_series_day = vec![
@@ -662,65 +702,130 @@ impl MockStore {
     }
 
     pub fn files_for_client_path(&self, client: &Client, clean_path: &str) -> Vec<FileEntry> {
-        let mk = |name: &str, path: &str, is_dir: bool, size: &str, mod_t: &str| FileEntry {
+        self.files_for_snapshot(client, 0, clean_path)
+    }
+
+    pub fn files_for_snapshot(
+        &self,
+        client: &Client,
+        backup_id: u64,
+        clean_path: &str,
+    ) -> Vec<FileEntry> {
+        let mk = |name: &str, path: &str, is_dir: bool, size_bytes: i64, mod_t: &str, mod_ts: i64| FileEntry {
             name: name.into(),
             path: path.into(),
             encoded_path: encode_uri_component(path),
             is_dir,
-            size_human: size.into(),
+            size_bytes: if is_dir { 0 } else { size_bytes },
+            size_human: if is_dir {
+                "—".into()
+            } else {
+                crate::api::v2_5::dto::format_bytes(size_bytes)
+            },
             created: "15/12/26 19:13".into(),
             modified: mod_t.into(),
+            modified_ts: Some(mod_ts),
             accessed: "22/12/26 19:29".into(),
         };
+
+        // Snapshot-specific variations in demo mode so Activity diffing displays real added/removed/modified files.
+        let is_older_snapshot = matches!(backup_id, 43 | 39 | 21 | 38 | 19 | 24 | 31);
 
         if client.os_simple == "Windows" {
             match clean_path {
                 "" => vec![
-                    mk("Users", "Users", true, "—", "21/12/26 11:40"),
-                    mk("Workspace", "Workspace", true, "—", "21/12/26 10:15"),
-                    mk("Documents", "Documents", true, "—", "20/12/26 18:22"),
+                    mk("Users", "Users", true, 0, "21/12/26 11:40", 1_797_853_200),
+                    mk("Workspace", "Workspace", true, 0, "21/12/26 10:15", 1_797_848_100),
+                    mk("Documents", "Documents", true, 0, "20/12/26 18:22", 1_797_790_920),
                 ],
                 "Users" => vec![
-                    mk("alex", "Users/alex", true, "—", "21/12/26 11:40"),
-                    mk("Public", "Users/Public", true, "—", "15/12/26 09:00"),
+                    mk("alex", "Users/alex", true, 0, "21/12/26 11:40", 1_797_853_200),
+                    mk("Public", "Users/Public", true, 0, "15/12/26 09:00", 1_797_325_200),
                 ],
-                "Users/alex" => vec![
-                    mk(".gemini", "Users/alex/.gemini", true, "—", "21/12/26 11:40"),
-                    mk(".antigravity", "Users/alex/.antigravity", true, "—", "21/12/26 10:12"),
-                    mk("Desktop", "Users/alex/Desktop", true, "—", "20/12/26 20:05"),
-                    mk(".gitconfig", "Users/alex/.gitconfig", false, "1.12 KB", "19/12/26 10:15"),
-                    mk("notes.md", "Users/alex/notes.md", false, "14.8 KB", "21/12/26 09:44"),
-                ],
+                "Users/alex" => {
+                    let mut items = vec![
+                        mk(".gemini", "Users/alex/.gemini", true, 0, "21/12/26 11:40", 1_797_853_200),
+                        mk(".antigravity", "Users/alex/.antigravity", true, 0, "21/12/26 10:12", 1_797_847_920),
+                        mk("Desktop", "Users/alex/Desktop", true, 0, "20/12/26 20:05", 1_797_797_100),
+                        mk(".gitconfig", "Users/alex/.gitconfig", false, 1_147, "19/12/26 10:15", 1_797_675_300),
+                    ];
+                    if is_older_snapshot {
+                        items.push(mk("notes.md", "Users/alex/notes.md", false, 12_400, "19/12/26 09:00", 1_797_670_800));
+                        items.push(mk("draft-q3.docx", "Users/alex/draft-q3.docx", false, 245_760, "18/12/26 14:20", 1_797_603_600));
+                    } else {
+                        items.push(mk("notes.md", "Users/alex/notes.md", false, 15_155, "21/12/26 09:44", 1_797_846_240));
+                        items.push(mk("report-2026.pdf", "Users/alex/report-2026.pdf", false, 4_823_040, "21/12/26 11:32", 1_797_852_720));
+                    }
+                    items
+                }
+                "Users/alex/Desktop" => {
+                    if is_older_snapshot {
+                        vec![
+                            mk("todo.txt", "Users/alex/Desktop/todo.txt", false, 820, "19/12/26 11:00", 1_797_678_000),
+                        ]
+                    } else {
+                        vec![
+                            mk("todo.txt", "Users/alex/Desktop/todo.txt", false, 1_024, "21/12/26 08:15", 1_797_840_900),
+                            mk("screenshot.png", "Users/alex/Desktop/screenshot.png", false, 1_480_210, "21/12/26 10:02", 1_797_847_320),
+                        ]
+                    }
+                }
                 _ => vec![
-                    mk("settings.json", &format!("{clean_path}/settings.json"), false, "3.42 KB", "20/12/26 14:02"),
-                    mk("backup.log", &format!("{clean_path}/backup.log"), false, "28.6 KB", "21/12/26 11:20"),
+                    mk("settings.json", &format!("{clean_path}/settings.json"), false, 3_502, "20/12/26 14:02", 1_797_775_320),
+                    mk("backup.log", &format!("{clean_path}/backup.log"), false, 29_286, "21/12/26 11:20", 1_797_852_000),
                 ],
             }
         } else {
             match clean_path {
                 "" => vec![
-                    mk("pi-home_boot", "pi-home_boot", true, "—", "22/11/26 00:14"),
-                    mk("pi-home_userdata", "pi-home_userdata", true, "—", "22/12/26 18:10"),
-                    mk("etc", "etc", true, "—", "22/12/26 14:02"),
-                    mk("home", "home", true, "—", "21/12/26 20:41"),
-                    mk("var_lib_pi-home", "var_lib_pi-home", true, "—", "22/12/26 19:20"),
-                    mk("var_lib_letsencrypt", "var_lib_letsencrypt", true, "—", "19/12/26 03:12"),
-                    mk("var_lib_mosquitto", "var_lib_mosquitto", true, "—", "22/12/26 19:00"),
-                    mk("var_lib_tailscale", "var_lib_tailscale", true, "—", "22/12/26 16:45"),
-                    mk("www", "www", true, "—", "21/12/26 09:30"),
+                    mk("pi-home_boot", "pi-home_boot", true, 0, "22/11/26 00:14", 1_795_306_440),
+                    mk("pi-home_userdata", "pi-home_userdata", true, 0, "22/12/26 18:10", 1_797_963_000),
+                    mk("etc", "etc", true, 0, "22/12/26 14:02", 1_797_948_120),
+                    mk("home", "home", true, 0, "21/12/26 20:41", 1_797_885_660),
+                    mk("var_lib_pi-home", "var_lib_pi-home", true, 0, "22/12/26 19:20", 1_797_967_200),
+                    mk("var_lib_letsencrypt", "var_lib_letsencrypt", true, 0, "19/12/26 03:12", 1_797_649_920),
+                    mk("var_lib_mosquitto", "var_lib_mosquitto", true, 0, "22/12/26 19:00", 1_797_966_000),
+                    mk("var_lib_tailscale", "var_lib_tailscale", true, 0, "22/12/26 16:45", 1_797_957_900),
+                    mk("www", "www", true, 0, "21/12/26 09:30", 1_797_845_400),
                 ],
                 "pi-home_boot" => vec![
-                    mk("func", "pi-home_boot/func", true, "—", "22/11/26 00:14"),
-                    mk("misc", "pi-home_boot/misc", true, "—", "22/11/26 00:14"),
-                    mk(".pi-home-backup_inc_exc", "pi-home_boot/.pi-home-backup_inc_exc", false, "1.34 KB", "22/11/26 00:14"),
-                    mk(".pi-home-backup_settings", "pi-home_boot/.pi-home-backup_settings", false, "88 B", "22/11/26 00:14"),
-                    mk("pi-home-autostart", "pi-home_boot/pi-home-autostart", false, "11.94 KB", "22/11/26 00:14"),
-                    mk("pi-home-config", "pi-home_boot/pi-home-config", false, "103.0 KB", "22/11/26 00:14"),
-                    mk("pi-home-software", "pi-home_boot/pi-home-software", false, "683.7 KB", "22/11/26 00:14"),
+                    mk("func", "pi-home_boot/func", true, 0, "22/11/26 00:14", 1_795_306_440),
+                    mk("misc", "pi-home_boot/misc", true, 0, "22/11/26 00:14", 1_795_306_440),
+                    mk(".pi-home-backup_inc_exc", "pi-home_boot/.pi-home-backup_inc_exc", false, 1_372, "22/11/26 00:14", 1_795_306_440),
+                    mk(".pi-home-backup_settings", "pi-home_boot/.pi-home-backup_settings", false, 88, "22/11/26 00:14", 1_795_306_440),
+                    mk("pi-home-autostart", "pi-home_boot/pi-home-autostart", false, 12_226, "22/11/26 00:14", 1_795_306_440),
+                    mk("pi-home-config", "pi-home_boot/pi-home-config", false, 105_472, "22/11/26 00:14", 1_795_306_440),
+                    mk("pi-home-software", "pi-home_boot/pi-home-software", false, 700_108, "22/11/26 00:14", 1_795_306_440),
                 ],
+                "etc" => {
+                    if is_older_snapshot {
+                        vec![
+                            mk("fstab", "etc/fstab", false, 612, "15/12/26 12:00", 1_797_336_000),
+                            mk("old-nginx.conf", "etc/old-nginx.conf", false, 3_210, "16/12/26 08:30", 1_797_409_800),
+                        ]
+                    } else {
+                        vec![
+                            mk("fstab", "etc/fstab", false, 612, "15/12/26 12:00", 1_797_336_000),
+                            mk("caddy.conf", "etc/caddy.conf", false, 4_218, "22/12/26 14:02", 1_797_948_120),
+                        ]
+                    }
+                }
+                "var_lib_pi-home" => {
+                    if is_older_snapshot {
+                        vec![
+                            mk("state.db", "var_lib_pi-home/state.db", false, 2_100_000, "21/12/26 19:10", 1_797_880_200),
+                            mk("sensor-2026-12-21.csv", "var_lib_pi-home/sensor-2026-12-21.csv", false, 184_320, "21/12/26 19:15", 1_797_880_500),
+                        ]
+                    } else {
+                        vec![
+                            mk("state.db", "var_lib_pi-home/state.db", false, 2_600_468, "22/12/26 19:20", 1_797_967_200),
+                            mk("sensor-2026-12-22.csv", "var_lib_pi-home/sensor-2026-12-22.csv", false, 212_992, "22/12/26 19:21", 1_797_967_260),
+                        ]
+                    }
+                }
                 _ => vec![
-                    mk("config.conf", &format!("{clean_path}/config.conf"), false, "4.12 KB", "22/12/26 14:02"),
-                    mk("state.db", &format!("{clean_path}/state.db"), false, "2.48 MB", "22/12/26 19:20"),
+                    mk("config.conf", &format!("{clean_path}/config.conf"), false, 4_218, "22/12/26 14:02", 1_797_948_120),
+                    mk("state.db", &format!("{clean_path}/state.db"), false, 2_600_468, "22/12/26 19:20", 1_797_967_200),
                 ],
             }
         }

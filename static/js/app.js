@@ -818,5 +818,101 @@
         });
       }
     }
+
+    // Activity Detail: wire up Changed Files filter pills + search, and async diff loader
+    function wireActivityDiffPanel(panel) {
+      if (!panel) return;
+      const table = panel.querySelector("#activity-diff-table");
+      if (!table) return;
+      const tbody = table.querySelector("tbody");
+      if (!tbody) return;
+      const searchInput = panel.querySelector("[data-diff-search]");
+      const filterBtns = Array.from(panel.querySelectorAll("[data-diff-filter]"));
+      let activeKind = "all";
+
+      const applyDiffFilter = () => {
+        const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
+        const rows = Array.from(tbody.querySelectorAll("tr.diff-row"));
+        let visible = 0;
+        rows.forEach((row) => {
+          const kind = row.getAttribute("data-diff-kind") || "";
+          const kindOk = activeKind === "all" || kind === activeKind;
+          const textOk = !query || (row.textContent || "").toLowerCase().includes(query);
+          const show = kindOk && textOk;
+          row.style.display = show ? "" : "none";
+          if (show) visible++;
+        });
+        let emptyRow = tbody.querySelector(".diff-empty-row");
+        if (visible === 0 && rows.length > 0) {
+          if (!emptyRow) {
+            emptyRow = document.createElement("tr");
+            emptyRow.className = "diff-empty-row";
+            const td = document.createElement("td");
+            td.colSpan = 5;
+            td.className = "muted";
+            td.style.textAlign = "center";
+            td.style.padding = "18px";
+            td.textContent = "No changed files match the current filter.";
+            emptyRow.appendChild(td);
+            tbody.appendChild(emptyRow);
+          }
+          emptyRow.style.display = "";
+        } else if (emptyRow) {
+          emptyRow.style.display = "none";
+        }
+      };
+
+      filterBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeKind = btn.getAttribute("data-diff-filter") || "all";
+          filterBtns.forEach((b) => b.classList.toggle("btn-primary", b === btn));
+          applyDiffFilter();
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener("input", applyDiffFilter);
+      }
+    }
+
+    const diffPanel = document.getElementById("activity-diff-panel");
+    if (diffPanel) {
+      wireActivityDiffPanel(diffPanel);
+      const diffUrl = diffPanel.getAttribute("data-activity-diff-url");
+      if (diffUrl && Core.isSafeInternalUrl(diffUrl)) {
+        fetch(diffUrl, {
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+          cache: "no-store",
+        })
+          .then((res) => {
+            if (res.status === 401 || (res.redirected && res.url.includes("/login"))) {
+              window.location.href = "/login";
+              return null;
+            }
+            if (!res.ok) throw new Error("Diff fetch failed");
+            return res.text();
+          })
+          .then((html) => {
+            if (!html) return;
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const fresh = doc.getElementById("activity-diff-panel");
+            const cur = document.getElementById("activity-diff-panel");
+            if (fresh && cur) {
+              cur.replaceWith(fresh);
+              localizeDates(fresh);
+              wireActivityDiffPanel(fresh);
+            }
+          })
+          .catch(() => {
+            const cur = document.getElementById("activity-diff-panel");
+            if (cur) {
+              const body = cur.querySelector(".card-pad");
+              if (body) {
+                body.textContent = "Could not load changed files from UrBackup Server.";
+              }
+            }
+          });
+      }
+    }
   });
 })();

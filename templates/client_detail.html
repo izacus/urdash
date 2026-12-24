@@ -362,14 +362,17 @@
   {% endif %}
 
   <div class="card">
-    <div class="card-header"><h2 class="card-title">Activity History for {{ client.name }}</h2></div>
+    <div class="card-header">
+      <h2 class="card-title">Activity History for {{ client.name }}</h2>
+      <span class="muted" style="font-size:12px">Click any row to inspect changed files &amp; logs</span>
+    </div>
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>ID</th><th>Action</th><th>Details</th><th>Started</th><th>Duration</th><th style="text-align:right">Storage Delta</th></tr></thead>
+        <thead><tr><th>ID</th><th>Action</th><th>Details</th><th>Started</th><th>Duration</th><th style="text-align:right">Storage Delta</th><th style="text-align:right">Inspect</th></tr></thead>
         <tbody>
           {% for a in client_activities %}
-          <tr>
-            <td class="mono muted">#{{ a.id }}</td>
+          <tr class="clickable-row" data-href="/activities/{{ a.id }}">
+            <td class="mono muted"><a href="/activities/{{ a.id }}" class="cell-link">#{{ a.id }}</a></td>
             <td>
               {{ a.action }}
               {% if a.is_restore %}<span class="badge badge-info" style="margin-left:6px">Restore</span>{% endif %}
@@ -379,6 +382,9 @@
             <td class="mono nowrap">{{ a.duration }}</td>
             <td class="mono nowrap" style="text-align:right">
               {% if a.is_deletion %}<span class="badge badge-ok">{{ a.storage_delta }}</span>{% else %}{{ a.storage_delta }}{% endif %}
+            </td>
+            <td class="nowrap" style="text-align:right">
+              <a href="/activities/{{ a.id }}" class="btn btn-sm">Inspect</a>
             </td>
           </tr>
           {% endfor %}

@@ -1,0 +1,919 @@
+//! Backup snapshot diff engine, activity-to-log/snapshot correlation, and in-memory cache.
+//!
+//! UrBackup exposes every file backup (full and incremental) as a complete point-in-time tree
+//! via `a=backups&sa=files`. To display added, removed, and modified files for a backup activity,
+//! we walk the target snapshot and its immediately preceding baseline snapshot concurrently under
+//! strict depth, directory-count, and wall-clock limits, rolling up dense/deep folders into
+//! compact folder summaries (path + file count + total size) and truncating the rest.
+
+use crate::api::v2_5::dto::format_bytes;
+use crate::api::{ApiError, UrBackupApi};
+use crate::mock::{encode_uri_component, MockStore};
+use crate::models::{ActivityItem, BackupSnapshot, Client, FileEntry, LogSummary};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
+
+/// Safety limits for recursive snapshot diffing so large backup trees stay fast and bounded.
+#[derive(Debug, Clone, Copy)]
+pub struct DiffLimits {
+    /// Maximum number of directory nodes inspected across both snapshots.
+    pub max_dirs: usize,
+    /// Maximum directory depth to descend into (0 = root).
+    pub max_depth: usize,
+    /// Wall-clock time budget for live upstream RPC traversal.
+    pub max_duration: Duration,
+    /// Maximum concurrent `browse_backup` RPC requests.
+    pub concurrency: usize,
+    /// Roll up changes inside a folder into a single folder summary row when a folder has
+    /// more than this many changed files (for a given change kind).
+    pub rollup_threshold: usize,
+    /// Depth at which changes in nested subdirectories are rolled up to this folder prefix.
+    pub display_depth: usize,
+    /// Maximum total rows returned in the rendered diff table.
+    pub max_display_rows: usize,
+}
+
+impl Default for DiffLimits {
+    fn default() -> Self {
+        Self {
+            max_dirs: 400,
+            max_depth: 5,
+            max_duration: Duration::from_secs(10),
+            concurrency: 8,
+            rollup_threshold: 15,
+            display_depth: 4,
+            max_display_rows: 300,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FileChangeKind {
+    Added,
+    Removed,
+    Modified,
+}
+
+impl FileChangeKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FileChangeKind::Added => "added",
+            FileChangeKind::Removed => "removed",
+            FileChangeKind::Modified => "modified",
+        }
+    }
+
+    pub fn symbol(&self) -> &'static str {
+        match self {
+            FileChangeKind::Added => "+",
+            FileChangeKind::Removed => "−",
+            FileChangeKind::Modified => "~",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            FileChangeKind::Added => "Added",
+            FileChangeKind::Removed => "Removed",
+            FileChangeKind::Modified => "Modified",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DiffEntry {
+    pub path: String,
+    pub encoded_path: String,
+    pub kind: FileChangeKind,
+    pub is_folder_summary: bool,
+    pub file_count: usize,
+    pub size_bytes: i64,
+    pub size_human: String,
+    pub delta_bytes: i64,
+    pub delta_human: String,
+    /// True if nested subdirectories under this folder were not fully scanned due to limits.
+    pub partial: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupDiffResult {
+    pub client_id: u64,
+    pub target_backup_id: u64,
+    pub target_backup_time: String,
+    pub base_backup_id: Option<u64>,
+    pub base_backup_time: String,
+    pub entries: Vec<DiffEntry>,
+    pub added_files: usize,
+    pub removed_files: usize,
+    pub modified_files: usize,
+    pub added_bytes: i64,
+    pub removed_bytes: i64,
+    pub added_bytes_human: String,
+    pub removed_bytes_human: String,
+    pub dirs_scanned: usize,
+    pub truncated: bool,
+    pub truncated_dirs: usize,
+    pub omitted_entries: usize,
+    pub note: String,
+}
+
+impl BackupDiffResult {
+    pub fn total_changes(&self) -> usize {
+        self.added_files + self.removed_files + self.modified_files
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Bounded in-memory cache for immutable snapshot diffs, keyed by
+/// `(client_id, target_backup_id, base_backup_id)`.
+pub struct DiffCache {
+    inner: RwLock<HashMap<(u64, u64, Option<u64>), BackupDiffResult>>,
+    max_entries: usize,
+}
+
+impl DiffCache {
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            inner: RwLock::new(HashMap::new()),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    pub fn get(&self, key: (u64, u64, Option<u64>)) -> Option<BackupDiffResult> {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+    }
+
+    pub fn insert(&self, key: (u64, u64, Option<u64>), val: BackupDiffResult) {
+        let mut map = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= self.max_entries && !map.contains_key(&key) {
+            // Simple eviction: drop one existing key to keep memory bounded
+            if let Some(evict_key) = map.keys().next().copied() {
+                map.remove(&evict_key);
+            }
+        }
+        map.insert(key, val);
+    }
+}
+
+/// Correlates an `ActivityItem` to its matching `LogSummary` (best effort).
+pub fn find_matching_log<'a>(
+    activity: &ActivityItem,
+    logs: &'a [LogSummary],
+) -> Option<&'a LogSummary> {
+    let candidates: Vec<&LogSummary> = logs
+        .iter()
+        .filter(|l| {
+            let client_match = if activity.client_id > 0 && l.client_id > 0 {
+                l.client_id == activity.client_id
+            } else {
+                l.client_name.eq_ignore_ascii_case(&activity.client_name)
+            };
+            if !client_match {
+                return false;
+            }
+            let log_action_lower = l.action.to_ascii_lowercase();
+            let log_is_restore = log_action_lower.contains("restore");
+            let log_is_image = log_action_lower.contains("image");
+            log_is_restore == activity.is_restore && log_is_image == activity.is_image
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    if let Some(act_ts) = activity.started_ts {
+        let end_ts = act_ts + activity.duration_secs.max(0);
+        let best = candidates
+            .iter()
+            .filter_map(|l| {
+                let lts = l.backup_ts?;
+                let d_start = (lts - act_ts).abs();
+                let d_end = (lts - end_ts).abs();
+                let dist = d_start.min(d_end);
+                (dist <= 3600).then_some((dist, *l))
+            })
+            .min_by_key(|(dist, _)| *dist);
+        if let Some((_, log)) = best {
+            return Some(log);
+        }
+    }
+
+    // Fallback: exact formatted timestamp match
+    candidates
+        .into_iter()
+        .find(|l| l.backup_time == activity.started_at)
+}
+
+/// Finds the file backup snapshot corresponding to `activity` and its immediately preceding
+/// file snapshot (baseline) for the same client.
+///
+/// Returns `None` for non-file activities (image backups, deletions, restores) or when the
+/// snapshot has already been pruned from the server.
+pub fn find_target_and_base_snapshots(
+    activity: &ActivityItem,
+    snapshots: &[BackupSnapshot],
+) -> Option<(BackupSnapshot, Option<BackupSnapshot>)> {
+    if activity.is_deletion || activity.is_restore || activity.is_image {
+        return None;
+    }
+    let mut file_snaps: Vec<BackupSnapshot> = snapshots
+        .iter()
+        .filter(|s| {
+            s.kind == "file"
+                && (activity.client_id == 0 || s.client_id == activity.client_id)
+        })
+        .cloned()
+        .collect();
+    if file_snaps.is_empty() {
+        return None;
+    }
+
+    // Sort newest first by timestamp, breaking ties by ID descending
+    file_snaps.sort_by(|a, b| {
+        b.backup_ts
+            .unwrap_or(0)
+            .cmp(&a.backup_ts.unwrap_or(0))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+
+    // 1. Direct ID match (UrBackup often uses the backup ID as the activity ID for file backups)
+    let target_idx = file_snaps
+        .iter()
+        .position(|s| s.id == activity.id)
+        .or_else(|| {
+            // 2. Closest timestamp within ±5 minutes
+            let act_ts = activity.started_ts?;
+            file_snaps
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, s)| {
+                    let sts = s.backup_ts?;
+                    let dist = (sts - act_ts).abs();
+                    (dist <= 300).then_some((dist, idx))
+                })
+                .min_by_key(|(dist, _)| *dist)
+                .map(|(_, idx)| idx)
+        })
+        .or_else(|| {
+            // 3. Exact formatted time string match
+            file_snaps
+                .iter()
+                .position(|s| s.backup_time == activity.started_at)
+        })?;
+
+    let target = file_snaps[target_idx].clone();
+    let base = file_snaps.get(target_idx + 1).cloned();
+    Some((target, base))
+}
+
+#[derive(Debug, Clone)]
+struct RawFileChange {
+    path: String,
+    kind: FileChangeKind,
+    size_bytes: i64,
+    delta_bytes: i64,
+}
+
+#[derive(Debug, Clone)]
+struct TruncatedDir {
+    path: String,
+    kind: FileChangeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkMode {
+    Both,
+    TargetOnly,
+    BaseOnly,
+}
+
+fn format_signed_bytes(delta: i64) -> String {
+    if delta > 0 {
+        format!("+{}", format_bytes(delta))
+    } else {
+        format_bytes(delta)
+    }
+}
+
+fn parent_folder(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(idx) => &path[..idx],
+        None => "",
+    }
+}
+
+fn prefix_at_depth(path: &str, max_segments: usize) -> String {
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.len() <= max_segments {
+        parent_folder(path).to_string()
+    } else {
+        segs[..max_segments].join("/")
+    }
+}
+
+fn depth_of(path: &str) -> usize {
+    if path.is_empty() {
+        0
+    } else {
+        path.split('/').filter(|s| !s.is_empty()).count()
+    }
+}
+
+fn compare_dir_entries(
+    target_entries: &[FileEntry],
+    base_entries: &[FileEntry],
+    raw_changes: &mut Vec<RawFileChange>,
+    next_dirs: &mut Vec<(String, WalkMode)>,
+) {
+    let mut target_map: HashMap<&str, &FileEntry> = HashMap::with_capacity(target_entries.len());
+    for e in target_entries {
+        target_map.insert(e.name.as_str(), e);
+    }
+    let mut base_map: HashMap<&str, &FileEntry> = HashMap::with_capacity(base_entries.len());
+    for e in base_entries {
+        base_map.insert(e.name.as_str(), e);
+    }
+
+    for (name, t) in &target_map {
+        match base_map.get(name) {
+            None => {
+                if t.is_dir {
+                    next_dirs.push((t.path.clone(), WalkMode::TargetOnly));
+                } else {
+                    raw_changes.push(RawFileChange {
+                        path: t.path.clone(),
+                        kind: FileChangeKind::Added,
+                        size_bytes: t.size_bytes,
+                        delta_bytes: t.size_bytes,
+                    });
+                }
+            }
+            Some(b) => match (t.is_dir, b.is_dir) {
+                (true, true) => {
+                    next_dirs.push((t.path.clone(), WalkMode::Both));
+                }
+                (true, false) => {
+                    raw_changes.push(RawFileChange {
+                        path: b.path.clone(),
+                        kind: FileChangeKind::Removed,
+                        size_bytes: b.size_bytes,
+                        delta_bytes: -b.size_bytes,
+                    });
+                    next_dirs.push((t.path.clone(), WalkMode::TargetOnly));
+                }
+                (false, true) => {
+                    next_dirs.push((b.path.clone(), WalkMode::BaseOnly));
+                    raw_changes.push(RawFileChange {
+                        path: t.path.clone(),
+                        kind: FileChangeKind::Added,
+                        size_bytes: t.size_bytes,
+                        delta_bytes: t.size_bytes,
+                    });
+                }
+                (false, false) => {
+                    let size_changed = t.size_bytes != b.size_bytes;
+                    let mtime_changed = match (t.modified_ts, b.modified_ts) {
+                        (Some(tm), Some(bm)) => tm != bm,
+                        _ => t.modified != b.modified,
+                    };
+                    if size_changed || mtime_changed {
+                        raw_changes.push(RawFileChange {
+                            path: t.path.clone(),
+                            kind: FileChangeKind::Modified,
+                            size_bytes: t.size_bytes,
+                            delta_bytes: t.size_bytes - b.size_bytes,
+                        });
+                    }
+                }
+            },
+        }
+    }
+
+    for (name, b) in &base_map {
+        if !target_map.contains_key(name) {
+            if b.is_dir {
+                next_dirs.push((b.path.clone(), WalkMode::BaseOnly));
+            } else {
+                raw_changes.push(RawFileChange {
+                    path: b.path.clone(),
+                    kind: FileChangeKind::Removed,
+                    size_bytes: b.size_bytes,
+                    delta_bytes: -b.size_bytes,
+                });
+            }
+        }
+    }
+}
+
+/// Collapses dense or deep folder changes into compact folder summary rows (path + file count + size)
+/// and enforces `limits.max_display_rows`.
+fn finalize_diff(
+    client_id: u64,
+    target: &BackupSnapshot,
+    base: Option<&BackupSnapshot>,
+    raw_changes: Vec<RawFileChange>,
+    truncated_dirs_list: Vec<TruncatedDir>,
+    dirs_scanned: usize,
+    limits: DiffLimits,
+) -> BackupDiffResult {
+    let mut added_files = 0usize;
+    let mut removed_files = 0usize;
+    let mut modified_files = 0usize;
+    let mut added_bytes = 0i64;
+    let mut removed_bytes = 0i64;
+
+    for c in &raw_changes {
+        match c.kind {
+            FileChangeKind::Added => {
+                added_files += 1;
+                added_bytes += c.size_bytes.max(0);
+            }
+            FileChangeKind::Removed => {
+                removed_files += 1;
+                removed_bytes += c.size_bytes.max(0);
+            }
+            FileChangeKind::Modified => {
+                modified_files += 1;
+                if c.delta_bytes > 0 {
+                    added_bytes += c.delta_bytes;
+                } else {
+                    removed_bytes += c.delta_bytes.abs();
+                }
+            }
+        }
+    }
+
+    // Group changes by (rollup_folder, kind)
+    // Files deeper than `display_depth` roll up to their `display_depth`-segment folder prefix;
+    // shallower folders roll up if they contain more than `rollup_threshold` changes of that kind.
+    let mut groups: BTreeMap<(String, FileChangeKind), Vec<RawFileChange>> = BTreeMap::new();
+    for c in raw_changes {
+        let segs = depth_of(&c.path);
+        let group_folder = if segs > limits.display_depth + 1 {
+            prefix_at_depth(&c.path, limits.display_depth)
+        } else {
+            parent_folder(&c.path).to_string()
+        };
+        groups.entry((group_folder, c.kind)).or_default().push(c);
+    }
+
+    let mut entries: Vec<DiffEntry> = Vec::new();
+    for ((folder, kind), mut items) in groups {
+        let force_rollup = !folder.is_empty()
+            && (items.len() > limits.rollup_threshold
+                || items.iter().any(|c| depth_of(&c.path) > limits.display_depth + 1));
+
+        if force_rollup {
+            let total_size: i64 = items.iter().map(|c| c.size_bytes.max(0)).sum();
+            let total_delta: i64 = items.iter().map(|c| c.delta_bytes).sum();
+            entries.push(DiffEntry {
+                encoded_path: encode_uri_component(&folder),
+                path: folder,
+                kind,
+                is_folder_summary: true,
+                file_count: items.len(),
+                size_bytes: total_size,
+                size_human: format_bytes(total_size),
+                delta_bytes: total_delta,
+                delta_human: format_signed_bytes(total_delta),
+                partial: false,
+            });
+        } else {
+            items.sort_by(|a, b| a.path.cmp(&b.path));
+            for c in items {
+                entries.push(DiffEntry {
+                    encoded_path: encode_uri_component(&c.path),
+                    path: c.path,
+                    kind: c.kind,
+                    is_folder_summary: false,
+                    file_count: 1,
+                    size_bytes: c.size_bytes,
+                    size_human: format_bytes(c.size_bytes),
+                    delta_bytes: c.delta_bytes,
+                    delta_human: format_signed_bytes(c.delta_bytes),
+                    partial: false,
+                });
+            }
+        }
+    }
+
+    // Attach truncated (unscanned) folders so the user can see which deep/large subtrees were skipped
+    let truncated_dirs = truncated_dirs_list.len();
+    for td in truncated_dirs_list {
+        // Avoid duplicating a folder that is already represented as a folder summary of the same kind
+        if let Some(existing) = entries
+            .iter_mut()
+            .find(|e| e.is_folder_summary && e.path == td.path && e.kind == td.kind)
+        {
+            existing.partial = true;
+        } else {
+            entries.push(DiffEntry {
+                encoded_path: encode_uri_component(&td.path),
+                path: td.path,
+                kind: td.kind,
+                is_folder_summary: true,
+                file_count: 0,
+                size_bytes: 0,
+                size_human: "—".into(),
+                delta_bytes: 0,
+                delta_human: "—".into(),
+                partial: true,
+            });
+        }
+    }
+
+    // Sort: Added, Removed, Modified, then by path
+    entries.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.path.cmp(&b.path)));
+
+    let mut omitted_entries = 0usize;
+    if entries.len() > limits.max_display_rows {
+        omitted_entries = entries.len() - limits.max_display_rows;
+        entries.truncate(limits.max_display_rows);
+    }
+
+    let truncated = truncated_dirs > 0 || omitted_entries > 0;
+    let note = if base.is_none() {
+        "Initial baseline snapshot (no earlier file backup to compare against — showing files captured in this backup).".into()
+    } else if truncated {
+        format!(
+            "Scanned {dirs_scanned} folders within safety limits; {truncated_dirs} deeper or remaining folder(s) were summarized/truncated."
+        )
+    } else {
+        String::new()
+    };
+
+    BackupDiffResult {
+        client_id,
+        target_backup_id: target.id,
+        target_backup_time: target.backup_time.clone(),
+        base_backup_id: base.map(|b| b.id),
+        base_backup_time: base
+            .map(|b| b.backup_time.clone())
+            .unwrap_or_else(|| "None (initial backup)".into()),
+        entries,
+        added_files,
+        removed_files,
+        modified_files,
+        added_bytes,
+        removed_bytes,
+        added_bytes_human: format_bytes(added_bytes),
+        removed_bytes_human: format_bytes(removed_bytes),
+        dirs_scanned,
+        truncated,
+        truncated_dirs,
+        omitted_entries,
+        note,
+    }
+}
+
+/// Computes a bounded recursive diff against a live UrBackup Server using `browse_backup`.
+pub async fn compute_snapshot_diff_live(
+    api: Arc<dyn UrBackupApi>,
+    ses: &str,
+    client_id: u64,
+    target: &BackupSnapshot,
+    base: Option<&BackupSnapshot>,
+    limits: DiffLimits,
+) -> Result<BackupDiffResult, ApiError> {
+    let start = Instant::now();
+    let sem = Arc::new(Semaphore::new(limits.concurrency.max(1)));
+    let mut queue: VecDeque<(String, WalkMode)> = VecDeque::new();
+    queue.push_back((
+        String::new(),
+        if base.is_some() {
+            WalkMode::Both
+        } else {
+            WalkMode::TargetOnly
+        },
+    ));
+
+    let mut raw_changes: Vec<RawFileChange> = Vec::new();
+    let mut truncated_dirs: Vec<TruncatedDir> = Vec::new();
+    let mut dirs_scanned = 0usize;
+
+    while !queue.is_empty() {
+        if dirs_scanned >= limits.max_dirs || start.elapsed() >= limits.max_duration {
+            // Drain remaining queued dirs as truncated summaries
+            while let Some((path, mode)) = queue.pop_front() {
+                if !path.is_empty() {
+                    let kind = match mode {
+                        WalkMode::TargetOnly => FileChangeKind::Added,
+                        WalkMode::BaseOnly => FileChangeKind::Removed,
+                        WalkMode::Both => FileChangeKind::Modified,
+                    };
+                    truncated_dirs.push(TruncatedDir { path, kind });
+                }
+            }
+            break;
+        }
+
+        // Take a batch up to concurrency and remaining dir budget
+        let remaining_budget = limits.max_dirs.saturating_sub(dirs_scanned);
+        let batch_size = queue.len().min(limits.concurrency.max(1)).min(remaining_budget);
+        let mut batch = Vec::with_capacity(batch_size);
+        for _ in 0..batch_size {
+            if let Some(item) = queue.pop_front() {
+                batch.push(item);
+            }
+        }
+        dirs_scanned += batch.len();
+
+        let mut handles = Vec::with_capacity(batch.len());
+        for (path, mode) in batch {
+            let api_c = api.clone();
+            let sem_c = sem.clone();
+            let ses_owned = ses.to_string();
+            let target_id = target.id;
+            let base_id = base.map(|b| b.id);
+
+            handles.push(tokio::spawn(async move {
+                let _permit = sem_c.acquire().await.ok();
+                let (t_res, b_res) = match mode {
+                    WalkMode::Both => {
+                        let bid = base_id.unwrap_or(0);
+                        tokio::join!(
+                            api_c.browse_backup(&ses_owned, client_id, target_id, &path),
+                            api_c.browse_backup(&ses_owned, client_id, bid, &path)
+                        )
+                    }
+                    WalkMode::TargetOnly => (
+                        api_c.browse_backup(&ses_owned, client_id, target_id, &path).await,
+                        Ok(Vec::new()),
+                    ),
+                    WalkMode::BaseOnly => {
+                        let bid = base_id.unwrap_or(0);
+                        (
+                            Ok(Vec::new()),
+                            api_c.browse_backup(&ses_owned, client_id, bid, &path).await,
+                        )
+                    }
+                };
+                (path, mode, t_res, b_res)
+            }));
+        }
+
+        for handle in handles {
+            let Ok((_path, _mode, t_res, b_res)) = handle.await else {
+                continue;
+            };
+            let target_entries = match t_res {
+                Ok(v) => v,
+                Err(ApiError::SessionExpired) => return Err(ApiError::SessionExpired),
+                Err(_) => Vec::new(),
+            };
+            let base_entries = match b_res {
+                Ok(v) => v,
+                Err(ApiError::SessionExpired) => return Err(ApiError::SessionExpired),
+                Err(_) => Vec::new(),
+            };
+
+            let mut next_dirs = Vec::new();
+            compare_dir_entries(&target_entries, &base_entries, &mut raw_changes, &mut next_dirs);
+
+            for (sub_path, sub_mode) in next_dirs {
+                if depth_of(&sub_path) > limits.max_depth {
+                    let kind = match sub_mode {
+                        WalkMode::TargetOnly => FileChangeKind::Added,
+                        WalkMode::BaseOnly => FileChangeKind::Removed,
+                        WalkMode::Both => FileChangeKind::Modified,
+                    };
+                    truncated_dirs.push(TruncatedDir {
+                        path: sub_path,
+                        kind,
+                    });
+                } else {
+                    queue.push_back((sub_path, sub_mode));
+                }
+            }
+        }
+    }
+
+    Ok(finalize_diff(
+        client_id,
+        target,
+        base,
+        raw_changes,
+        truncated_dirs,
+        dirs_scanned,
+        limits,
+    ))
+}
+
+/// Computes a bounded recursive diff against the in-memory `MockStore` demo dataset.
+pub fn compute_snapshot_diff_mock(
+    store: &MockStore,
+    client: &Client,
+    target: &BackupSnapshot,
+    base: Option<&BackupSnapshot>,
+    limits: DiffLimits,
+) -> BackupDiffResult {
+    let mut queue: VecDeque<(String, WalkMode)> = VecDeque::new();
+    queue.push_back((
+        String::new(),
+        if base.is_some() {
+            WalkMode::Both
+        } else {
+            WalkMode::TargetOnly
+        },
+    ));
+
+    let mut raw_changes: Vec<RawFileChange> = Vec::new();
+    let mut truncated_dirs: Vec<TruncatedDir> = Vec::new();
+    let mut dirs_scanned = 0usize;
+
+    while let Some((path, mode)) = queue.pop_front() {
+        if dirs_scanned >= limits.max_dirs {
+            if !path.is_empty() {
+                let kind = match mode {
+                    WalkMode::TargetOnly => FileChangeKind::Added,
+                    WalkMode::BaseOnly => FileChangeKind::Removed,
+                    WalkMode::Both => FileChangeKind::Modified,
+                };
+                truncated_dirs.push(TruncatedDir { path, kind });
+            }
+            continue;
+        }
+        dirs_scanned += 1;
+
+        let target_entries = match mode {
+            WalkMode::Both | WalkMode::TargetOnly => {
+                store.files_for_snapshot(client, target.id, &path)
+            }
+            WalkMode::BaseOnly => Vec::new(),
+        };
+        let base_entries = match (mode, base) {
+            (WalkMode::Both | WalkMode::BaseOnly, Some(b)) => {
+                store.files_for_snapshot(client, b.id, &path)
+            }
+            _ => Vec::new(),
+        };
+
+        let mut next_dirs = Vec::new();
+        compare_dir_entries(&target_entries, &base_entries, &mut raw_changes, &mut next_dirs);
+
+        for (sub_path, sub_mode) in next_dirs {
+            if depth_of(&sub_path) > limits.max_depth {
+                let kind = match sub_mode {
+                    WalkMode::TargetOnly => FileChangeKind::Added,
+                    WalkMode::BaseOnly => FileChangeKind::Removed,
+                    WalkMode::Both => FileChangeKind::Modified,
+                };
+                truncated_dirs.push(TruncatedDir {
+                    path: sub_path,
+                    kind,
+                });
+            } else {
+                queue.push_back((sub_path, sub_mode));
+            }
+        }
+    }
+
+    finalize_diff(
+        client.id,
+        target,
+        base,
+        raw_changes,
+        truncated_dirs,
+        dirs_scanned,
+        limits,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_snap(id: u64, client_id: u64, ts: i64, kind: &str) -> BackupSnapshot {
+        BackupSnapshot {
+            id,
+            client_id,
+            backup_time: format!("ts-{ts}"),
+            backup_ts: Some(ts),
+            kind: kind.into(),
+            volume: String::new(),
+            incremental: true,
+            size_human: "10 MB".into(),
+            archived: false,
+            can_delete: true,
+        }
+    }
+
+    #[test]
+    fn correlates_activity_to_target_and_base_snapshots() {
+        let act = ActivityItem {
+            id: 50,
+            client_id: 3,
+            client_name: "pi-home".into(),
+            action: "Incremental file backup".into(),
+            details: "—".into(),
+            started_at: "ts-2000".into(),
+            started_ts: Some(2000),
+            duration: "1 min".into(),
+            duration_secs: 60,
+            storage_delta: "+10 MB".into(),
+            is_deletion: false,
+            is_restore: false,
+            is_image: false,
+            is_incremental: true,
+        };
+        let snaps = vec![
+            mk_snap(43, 3, 1000, "file"),
+            mk_snap(50, 3, 2000, "file"),
+            mk_snap(60, 3, 3000, "image"),
+        ];
+        let (target, base) = find_target_and_base_snapshots(&act, &snaps).unwrap();
+        assert_eq!(target.id, 50);
+        assert_eq!(base.unwrap().id, 43);
+    }
+
+    #[test]
+    fn skips_snapshot_correlation_for_deletions_and_restores() {
+        let mut act = MockStore::demo_dataset().activities[1].clone(); // deletion
+        assert!(act.is_deletion);
+        assert!(find_target_and_base_snapshots(&act, &MockStore::demo_dataset().snapshots).is_none());
+
+        act.is_deletion = false;
+        act.is_restore = true;
+        assert!(find_target_and_base_snapshots(&act, &MockStore::demo_dataset().snapshots).is_none());
+    }
+
+    #[test]
+    fn correlates_activity_to_closest_matching_log() {
+        let store = MockStore::demo_dataset();
+        let act_pi = store.activities.iter().find(|a| a.id == 50).unwrap();
+        let matched = find_matching_log(act_pi, &store.logs).unwrap();
+        assert_eq!(matched.id, 108);
+
+        let act_ws = store.activities.iter().find(|a| a.id == 56).unwrap();
+        let matched_ws = find_matching_log(act_ws, &store.logs).unwrap();
+        assert_eq!(matched_ws.id, 102);
+    }
+
+    #[test]
+    fn computes_mock_diff_with_added_removed_modified() {
+        let store = MockStore::demo_dataset();
+        let client = store.client_by_id(1).unwrap();
+        let target = store.snapshots.iter().find(|s| s.id == 41).unwrap();
+        let base = store.snapshots.iter().find(|s| s.id == 38).unwrap();
+
+        let diff = compute_snapshot_diff_mock(&store, client, target, Some(base), DiffLimits::default());
+        assert!(diff.added_files >= 2); // report-2026.pdf, screenshot.png
+        assert!(diff.removed_files >= 1); // draft-q3.docx
+        assert!(diff.modified_files >= 2); // notes.md, todo.txt
+        assert!(!diff.truncated);
+    }
+
+    #[test]
+    fn rolls_up_dense_folder_into_single_summary_row() {
+        let target = mk_snap(2, 1, 2000, "file");
+        let base = mk_snap(1, 1, 1000, "file");
+        let mut raw = Vec::new();
+        for i in 0..25 {
+            raw.push(RawFileChange {
+                path: format!("Users/alex/Downloads/file_{i:02}.dat"),
+                kind: FileChangeKind::Added,
+                size_bytes: 1024,
+                delta_bytes: 1024,
+            });
+        }
+        let limits = DiffLimits {
+            rollup_threshold: 15,
+            ..DiffLimits::default()
+        };
+        let diff = finalize_diff(1, &target, Some(&base), raw, Vec::new(), 5, limits);
+        assert_eq!(diff.added_files, 25);
+        assert_eq!(diff.added_bytes, 25 * 1024);
+        assert_eq!(diff.entries.len(), 1);
+        assert!(diff.entries[0].is_folder_summary);
+        assert_eq!(diff.entries[0].path, "Users/alex/Downloads");
+        assert_eq!(diff.entries[0].file_count, 25);
+        assert_eq!(diff.entries[0].size_bytes, 25 * 1024);
+    }
+
+    #[test]
+    fn enforces_max_dirs_and_records_truncated_folders() {
+        let store = MockStore::demo_dataset();
+        let client = store.client_by_id(1).unwrap();
+        let target = store.snapshots.iter().find(|s| s.id == 41).unwrap();
+        let base = store.snapshots.iter().find(|s| s.id == 38).unwrap();
+
+        let tight = DiffLimits {
+            max_dirs: 2,
+            ..DiffLimits::default()
+        };
+        let diff = compute_snapshot_diff_mock(&store, client, target, Some(base), tight);
+        assert!(diff.truncated);
+        assert!(diff.truncated_dirs > 0);
+        assert!(diff.entries.iter().any(|e| e.partial));
+    }
+}

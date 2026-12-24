@@ -60,10 +60,18 @@ pub struct ActivityItem {
     pub action: String,
     pub details: String,
     pub started_at: String,
+    #[serde(default)]
+    pub started_ts: Option<i64>,
     pub duration: String,
+    #[serde(default)]
+    pub duration_secs: i64,
     pub storage_delta: String,
     pub is_deletion: bool,
     pub is_restore: bool,
+    #[serde(default)]
+    pub is_image: bool,
+    #[serde(default)]
+    pub is_incremental: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,6 +79,8 @@ pub struct BackupSnapshot {
     pub id: u64,
     pub client_id: u64,
     pub backup_time: String,
+    #[serde(default)]
+    pub backup_ts: Option<i64>,
     pub kind: String, // "file" or "image"
     pub volume: String, // e.g. "" for file, "C:" for image
     pub incremental: bool,
@@ -85,9 +95,13 @@ pub struct FileEntry {
     pub path: String,
     pub encoded_path: String,
     pub is_dir: bool,
+    #[serde(default)]
+    pub size_bytes: i64,
     pub size_human: String,
     pub created: String,
     pub modified: String,
+    #[serde(default)]
+    pub modified_ts: Option<i64>,
     pub accessed: String,
 }
 
@@ -103,6 +117,8 @@ pub struct LogSummary {
     pub client_id: u64,
     pub client_name: String,
     pub backup_time: String,
+    #[serde(default)]
+    pub backup_ts: Option<i64>,
     pub errors: u32,
     pub warnings: u32,
     pub action: String,

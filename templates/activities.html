@@ -69,14 +69,17 @@
 </div>
 
 <div class="card">
-  <div class="card-header"><h2 class="card-title">Recent Completed Activities</h2></div>
+  <div class="card-header">
+    <h2 class="card-title">Recent Completed Activities</h2>
+    <span class="muted" style="font-size:12px">Click any activity to inspect changed files &amp; logs</span>
+  </div>
   <div class="table-wrap">
     <table id="activities-table" class="data-table">
-      <thead><tr><th>ID</th><th>Client</th><th>Action</th><th>Details</th><th>Started</th><th>Duration</th><th style="text-align:right">Storage Delta</th></tr></thead>
+      <thead><tr><th>ID</th><th>Client</th><th>Action</th><th>Details</th><th>Started</th><th>Duration</th><th style="text-align:right">Storage Delta</th><th style="text-align:right">Inspect</th></tr></thead>
       <tbody>
         {% for a in activities %}
-        <tr>
-          <td class="mono muted nowrap">#{{ a.id }}</td>
+        <tr class="clickable-row" data-href="/activities/{{ a.id }}">
+          <td class="mono muted nowrap"><a href="/activities/{{ a.id }}" class="cell-link">#{{ a.id }}</a></td>
           <td class="nowrap"><a href="/clients/{{ a.client_id }}" class="cell-link">{{ a.client_name }}</a></td>
           <td>
             {{ a.action }}
@@ -91,6 +94,9 @@
             {% else %}
               <span class="muted">{{ a.storage_delta }}</span>
             {% endif %}
+          </td>
+          <td class="nowrap" style="text-align:right">
+            <a href="/activities/{{ a.id }}" class="btn btn-sm">Inspect</a>
           </td>
         </tr>
         {% endfor %}

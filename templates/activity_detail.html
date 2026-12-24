@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Activity #{{ activity.id }}{% endblock %}
+{% block crumb %}Activities / #{{ activity.id }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <a href="/activities" class="btn btn-sm">← Activities</a>
+      <h1 class="page-title">Activity #{{ activity.id }} · {{ activity.action }}</h1>
+      {% if activity.is_restore %}
+        <span class="badge badge-info">Restore</span>
+      {% else if activity.is_deletion %}
+        <span class="badge badge-ok">Cleanup</span>
+      {% endif %}
+    </div>
+    <p class="page-subtitle mono" style="margin-top:6px">
+      {% if client_id > 0 %}
+        <a href="/clients/{{ client_id }}" style="color:var(--accent)">{{ activity.client_name }}</a>
+      {% else %}
+        {{ activity.client_name }}
+      {% endif %}
+      · Started <span data-ts="{{ activity.started_at }}">{{ activity.started_at }}</span>
+      · Duration {{ activity.duration }}
+      · Delta {{ activity.storage_delta }}
+      {% if activity.details != "—" %} · {{ activity.details }}{% endif %}
+    </p>
+  </div>
+  <div class="page-actions">
+    {% if let Some(bid) = target_backup_id %}
+      {% if client_id > 0 %}
+        <a href="/clients/{{ client_id }}?tab=backups&amp;backup={{ bid }}" class="btn btn-primary">Browse Snapshot #{{ bid }} →</a>
+      {% endif %}
+    {% endif %}
+    {% if client_id > 0 %}
+      <a href="/clients/{{ client_id }}?tab=activities" class="btn">Client History</a>
+    {% endif %}
+  </div>
+</div>
+
+{% include "partials/activity_diff.html" %}
+
+<div class="card">
+  <div class="card-header">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      {% if let Some(log) = matched_log %}
+        <h2 class="card-title">Backup Log · {{ log.client_name }} (<span data-ts="{{ log.backup_time }}">{{ log.backup_time }}</span>)</h2>
+        <a href="/logs?log={{ log.id }}" class="muted" style="font-size:12px">Open in Logs →</a>
+      {% else %}
+        <h2 class="card-title">Backup Log</h2>
+      {% endif %}
+    </div>
+    {% if let Some(log) = matched_log %}
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <a href="/activities/{{ activity.id }}?level=all" class="btn btn-sm {% if active_level == "all" %}btn-primary{% endif %}">All</a>
+      <a href="/activities/{{ activity.id }}?level=warn" class="btn btn-sm {% if active_level == "warn" %}btn-primary{% endif %}">Warnings+</a>
+      <a href="/activities/{{ activity.id }}?level=error" class="btn btn-sm {% if active_level == "error" %}btn-primary{% endif %}">Errors</a>
+      <span class="badge {% if log.errors > 0 %}badge-err{% else %}badge-ok{% endif %} mono">{{ log.errors }} err · {{ log.warnings }} warn</span>
+    </div>
+    {% endif %}
+  </div>
+  <div class="log-box">
+    {% if matched_log.is_none() %}
+      <div class="muted" style="padding:14px;text-align:center">
+        No matching backup log entry was found for this activity.
+        {% if client_id > 0 %}
+          <a href="/clients/{{ client_id }}?tab=logs" style="color:var(--accent);margin-left:6px">View all logs for {{ activity.client_name }} →</a>
+        {% endif %}
+      </div>
+    {% else if log_lines.is_empty() %}
+      <div class="muted" style="padding:14px;text-align:center">No log lines match this severity filter.</div>
+    {% else %}
+      {% for line in log_lines %}
+      <div class="log-row lvl-{{ line.level }}">
+        <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center">{{ line.level }}</span>
+        <span class="faint nowrap log-time" data-ts="{{ line.time }}">{{ line.time }}</span>
+        <span style="overflow-wrap:anywhere">{{ line.message }}</span>
+      </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

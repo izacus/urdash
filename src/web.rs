@@ -3,6 +3,10 @@ use crate::api::{
     self, BackupTriggerKind, RestoreTarget, SettingsScope, UrBackupApi,
 };
 use crate::config::IpNet;
+use crate::diff::{
+    compute_snapshot_diff_live, compute_snapshot_diff_mock, find_matching_log,
+    find_target_and_base_snapshots, BackupDiffResult, DiffCache, DiffLimits,
+};
 use crate::mock::{encode_uri_component, sanitize_path, MockStore};
 use crate::models::*;
 use crate::session::{
@@ -29,6 +33,7 @@ pub struct AppState {
     mock: MockStore,
     api: Option<Arc<dyn UrBackupApi>>,
     sessions: Arc<SessionStore>,
+    diff_cache: DiffCache,
     server_tls: bool,
     trusted_proxies: Vec<IpNet>,
 }
@@ -39,6 +44,7 @@ impl AppState {
             mock: MockStore::demo_dataset(),
             api: None,
             sessions: Arc::new(SessionStore::new()),
+            diff_cache: DiffCache::new(64),
             server_tls: false,
             trusted_proxies: Vec::new(),
         }
@@ -65,6 +71,7 @@ impl AppState {
             mock: MockStore::demo_dataset(),
             api,
             sessions,
+            diff_cache: DiffCache::new(64),
             server_tls,
             trusted_proxies: Vec::new(),
         }
@@ -284,6 +291,35 @@ struct ActivitiesTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "activity_detail.html")]
+struct ActivityDetailTemplate<'a> {
+    active_nav: &'static str,
+    overview: &'a ServerOverview,
+    clients_count: usize,
+    active_jobs_count: usize,
+    activity: ActivityItem,
+    activity_id: u64,
+    client_id: u64,
+    target_backup_id: Option<u64>,
+    diff_loading: bool,
+    diff_unavailable_reason: String,
+    diff: Option<BackupDiffResult>,
+    matched_log: Option<LogSummary>,
+    active_level: String,
+    log_lines: Vec<LogLine>,
+}
+
+#[derive(Template)]
+#[template(path = "partials/activity_diff.html")]
+struct ActivityDiffPartial {
+    activity_id: u64,
+    client_id: u64,
+    diff_loading: bool,
+    diff_unavailable_reason: String,
+    diff: Option<BackupDiffResult>,
+}
+
+#[derive(Template)]
 #[template(path = "logs.html")]
 struct LogsTemplate<'a> {
     active_nav: &'static str,
@@ -445,6 +481,11 @@ struct DownloadQuery {
     backup: u64,
     path: Option<String>,
     zip: Option<u8>,
+}
+
+#[derive(Deserialize, Default)]
+struct ActivityDetailQuery {
+    level: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1471,7 +1512,7 @@ async fn client_detail(
             Vec::new()
         }
     } else {
-        store.files_for_client_path(client, &clean_path)
+        store.files_for_snapshot(client, selected_backup_id, &clean_path)
     };
     let client_series = if let Some((api, ses)) = &ctx.live {
         let live_pts = api.usage_graph(ses, "day", Some(id)).await.unwrap_or_default();
@@ -1864,6 +1905,252 @@ async fn activities(
     .into_response()
 }
 
+fn non_file_diff_reason(activity: &ActivityItem) -> Option<String> {
+    if activity.is_deletion {
+        Some(
+            "Retention cleanup deletions reclaim an older snapshot and do not have an added/removed file list."
+                .into(),
+        )
+    } else if activity.is_restore {
+        Some(
+            "Restore operations write files back to the client and do not create a new backup snapshot."
+                .into(),
+        )
+    } else if activity.is_image {
+        Some(
+            "Disk image backups are block-level VHD/VHDZ images and do not expose a per-file diff."
+                .into(),
+        )
+    } else {
+        None
+    }
+}
+
+fn filter_log_lines(lines: Vec<LogLine>, active_level: &str) -> Vec<LogLine> {
+    lines
+        .into_iter()
+        .filter(|line| match active_level {
+            "error" => line.level == "Error",
+            "warn" => line.level == "Error" || line.level == "Warning",
+            _ => true,
+        })
+        .collect()
+}
+
+async fn activity_detail(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<u64>,
+    headers: HeaderMap,
+    Query(q): Query<ActivityDetailQuery>,
+) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
+    let Some(activity) = store.activities.iter().find(|a| a.id == id).cloned() else {
+        return (
+            StatusCode::NOT_FOUND,
+            HtmlTemplate(ErrorTemplate {
+                active_nav: "activities",
+                overview: &store.overview,
+                clients_count: store.clients.len(),
+                active_jobs_count: store.active_jobs.len(),
+                status_code: 404,
+                heading: "Activity Not Found",
+                message: format!("No recent activity with ID #{id} was found."),
+            }),
+        )
+            .into_response();
+    };
+
+    let client_id = activity.client_id;
+    let active_level = match q.level.as_deref() {
+        Some("warn") => "warn",
+        Some("error") => "error",
+        _ => "all",
+    }
+    .to_string();
+
+    let matched_log = find_matching_log(&activity, &store.logs).cloned();
+    let log_lines = if let Some(ref log) = matched_log {
+        let raw_lines = if let Some((api, ses)) = &ctx.live {
+            api.log_detail(ses, log.id).await.unwrap_or_default()
+        } else {
+            store.log_lines_for(log.id)
+        };
+        filter_log_lines(raw_lines, &active_level)
+    } else {
+        Vec::new()
+    };
+
+    let mut target_backup_id = None;
+    let mut diff_loading = false;
+    let mut diff_unavailable_reason = String::new();
+    let mut diff = None;
+
+    if let Some(reason) = non_file_diff_reason(&activity) {
+        diff_unavailable_reason = reason;
+    } else if let Some((api, ses)) = &ctx.live {
+        if client_id == 0 {
+            diff_unavailable_reason =
+                "Unable to resolve the client for this activity to inspect its snapshots.".into();
+        } else {
+            match api.client_backups(ses, client_id).await {
+                Ok(snaps) => {
+                    if let Some((target, base)) = find_target_and_base_snapshots(&activity, &snaps) {
+                        target_backup_id = Some(target.id);
+                        let cache_key = (client_id, target.id, base.as_ref().map(|b| b.id));
+                        if let Some(cached) = state.diff_cache.get(cache_key) {
+                            diff = Some(cached);
+                        } else {
+                            // Load asynchronously via /activities/{id}/diff so logs appear immediately
+                            diff_loading = true;
+                        }
+                    } else {
+                        diff_unavailable_reason = "The backup snapshot for this activity is no longer available on the server (it may have failed or been pruned by retention).".into();
+                    }
+                }
+                Err(_) => {
+                    diff_unavailable_reason =
+                        "Could not load backup snapshots from UrBackup Server to compute file changes."
+                            .into();
+                }
+            }
+        }
+    } else if let Some((target, base)) =
+        find_target_and_base_snapshots(&activity, &store.snapshots)
+    {
+        target_backup_id = Some(target.id);
+        if let Some(client) = store.client_by_id(client_id) {
+            diff = Some(compute_snapshot_diff_mock(
+                store,
+                client,
+                &target,
+                base.as_ref(),
+                DiffLimits::default(),
+            ));
+        } else {
+            diff_unavailable_reason = "Client record not found for snapshot comparison.".into();
+        }
+    } else {
+        diff_unavailable_reason = "The backup snapshot for this activity is no longer available (it may have failed or been pruned by retention).".into();
+    }
+
+    HtmlTemplate(ActivityDetailTemplate {
+        active_nav: "activities",
+        overview: &store.overview,
+        clients_count: store.clients.len(),
+        active_jobs_count: store.active_jobs.len(),
+        activity_id: activity.id,
+        activity,
+        client_id,
+        target_backup_id,
+        diff_loading,
+        diff_unavailable_reason,
+        diff,
+        matched_log,
+        active_level,
+        log_lines,
+    })
+    .into_response()
+}
+
+async fn activity_diff_partial(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<u64>,
+    headers: HeaderMap,
+) -> Response {
+    let ctx = match resolve_context(&state, &headers).await {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    let store = &ctx.store;
+    let Some(activity) = store.activities.iter().find(|a| a.id == id).cloned() else {
+        return (StatusCode::NOT_FOUND, "Activity not found").into_response();
+    };
+    let client_id = activity.client_id;
+
+    let mut diff = None;
+    let mut diff_unavailable_reason = String::new();
+
+    if let Some(reason) = non_file_diff_reason(&activity) {
+        diff_unavailable_reason = reason;
+    } else if let Some((api, ses)) = &ctx.live {
+        if client_id == 0 {
+            diff_unavailable_reason =
+                "Unable to resolve the client for this activity to inspect its snapshots.".into();
+        } else {
+            match api.client_backups(ses, client_id).await {
+                Ok(snaps) => {
+                    if let Some((target, base)) = find_target_and_base_snapshots(&activity, &snaps) {
+                        let cache_key = (client_id, target.id, base.as_ref().map(|b| b.id));
+                        if let Some(cached) = state.diff_cache.get(cache_key) {
+                            diff = Some(cached);
+                        } else {
+                            match compute_snapshot_diff_live(
+                                api.clone(),
+                                ses,
+                                client_id,
+                                &target,
+                                base.as_ref(),
+                                DiffLimits::default(),
+                            )
+                            .await
+                            {
+                                Ok(computed) => {
+                                    state.diff_cache.insert(cache_key, computed.clone());
+                                    diff = Some(computed);
+                                }
+                                Err(api::ApiError::SessionExpired) => {
+                                    return (StatusCode::UNAUTHORIZED, "Session expired")
+                                        .into_response();
+                                }
+                                Err(err) => {
+                                    diff_unavailable_reason =
+                                        format!("Failed to compute file diff: {err}");
+                                }
+                            }
+                        }
+                    } else {
+                        diff_unavailable_reason = "The backup snapshot for this activity is no longer available on the server (it may have failed or been pruned by retention).".into();
+                    }
+                }
+                Err(_) => {
+                    diff_unavailable_reason =
+                        "Could not load backup snapshots from UrBackup Server to compute file changes."
+                            .into();
+                }
+            }
+        }
+    } else if let Some((target, base)) =
+        find_target_and_base_snapshots(&activity, &store.snapshots)
+    {
+        if let Some(client) = store.client_by_id(client_id) {
+            diff = Some(compute_snapshot_diff_mock(
+                store,
+                client,
+                &target,
+                base.as_ref(),
+                DiffLimits::default(),
+            ));
+        } else {
+            diff_unavailable_reason = "Client record not found for snapshot comparison.".into();
+        }
+    } else {
+        diff_unavailable_reason = "The backup snapshot for this activity is no longer available (it may have failed or been pruned by retention).".into();
+    }
+
+    HtmlTemplate(ActivityDiffPartial {
+        activity_id: id,
+        client_id,
+        diff_loading: false,
+        diff_unavailable_reason,
+        diff,
+    })
+    .into_response()
+}
+
 fn resolve_log_inspector(store: &MockStore, q: &LogsQuery) -> (LogSummary, String, Vec<LogLine>) {
     let selected_log = q
         .log
@@ -1875,6 +2162,7 @@ fn resolve_log_inspector(store: &MockStore, q: &LogsQuery) -> (LogSummary, Strin
             client_id: 0,
             client_name: "—".into(),
             backup_time: "—".into(),
+            backup_ts: None,
             errors: 0,
             warnings: 0,
             action: "—".into(),
@@ -2594,6 +2882,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/activities", get(activities))
         .route("/activities/stop", post(activities_stop_post))
+        .route("/activities/{id}", get(activity_detail))
+        .route("/activities/{id}/diff", get(activity_diff_partial))
         .route("/logs", get(logs))
         .route("/logs/inspector", get(logs_inspector))
         .route("/storage", get(storage))
