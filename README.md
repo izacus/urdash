@@ -62,14 +62,14 @@ docker run -d --name urdash \
   -p 3443:3443 \
   -e URBACKUP_URL="https://backup.example.com" \
   -e URDASH_TLS_HOSTS="urdash.lan,192.168.1.10" \
-  ghcr.io/<owner>/urdash:latest
+  ghcr.io/izacus/urdash:latest
 ```
 
 **Docker Compose:**
 ```yaml
 services:
   urdash:
-    image: ghcr.io/<owner>/urdash:latest
+    image: ghcr.io/izacus/urdash:latest
     restart: unless-stopped
     ports:
       - "3000:3000"
