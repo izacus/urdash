@@ -153,8 +153,16 @@
                   {% if let Some(lbl) = c.active_label %}
                     <span class="badge badge-accent">{{ lbl }}</span>
                   {% endif %}
-                  {% if !c.file_ok %}
-                    <span class="badge badge-warn">Backup failed</span>
+                  {% if c.file_disabled %}
+                    <span class="badge badge-neutral">Disabled</span>
+                  {% else if c.no_backup_paths %}
+                    <span class="badge badge-warn">No backup paths</span>
+                  {% else if !c.file_ok %}
+                    {% if c.recent_errors > 0 %}
+                      <span class="badge badge-err">Backup failed</span>
+                    {% else %}
+                      <span class="badge badge-warn" title="No recent backup within the configured backup interval">Overdue</span>
+                    {% endif %}
                   {% else if !c.online %}
                     <span class="badge badge-neutral">Offline</span>
                   {% else if c.active_label.is_none() %}

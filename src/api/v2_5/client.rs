@@ -328,6 +328,8 @@ impl UrBackupApi for UrBackupV25Client {
                         fmt_unix(c.lastbackup_image)
                     },
                     file_ok: c.file_ok,
+                    file_disabled: c.file_disabled,
+                    no_backup_paths: c.no_backup_paths,
                     image_ok: c.image_ok,
                     image_disabled: c.image_disabled,
                     ip: c.ip,

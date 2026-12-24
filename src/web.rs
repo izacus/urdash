@@ -1235,7 +1235,7 @@ async fn dashboard(
     let problem_clients: Vec<&str> = store
         .clients
         .iter()
-        .filter(|c| !c.file_ok)
+        .filter(|c| (!c.file_ok && !c.file_disabled) || c.no_backup_paths)
         .map(|c| c.name.as_str())
         .collect();
     let failed_or_delayed_count = problem_clients.len();

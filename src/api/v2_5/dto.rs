@@ -148,6 +148,10 @@ pub struct RawStatusClient {
     #[serde(default, deserialize_with = "de_flexible_bool")]
     pub file_ok: bool,
     #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub file_disabled: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub no_backup_paths: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
     pub image_ok: bool,
     #[serde(default, deserialize_with = "de_flexible_bool")]
     pub image_disabled: bool,

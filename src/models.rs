@@ -11,6 +11,8 @@ pub struct Client {
     pub last_file_backup: String,
     pub last_image_backup: String,
     pub file_ok: bool,
+    pub file_disabled: bool,
+    pub no_backup_paths: bool,
     pub image_ok: bool,
     pub image_disabled: bool,
     pub ip: String,
