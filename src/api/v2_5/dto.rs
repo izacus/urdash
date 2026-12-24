@@ -407,6 +407,32 @@ pub struct RawGraphPoint {
 pub struct SettingsResponse {
     #[serde(default)]
     pub settings: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub navitems: Option<RawSettingsNavItems>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RawSettingsNavItems {
+    #[serde(default)]
+    pub groups: Vec<RawNavGroup>,
+    #[serde(default)]
+    pub clients: Vec<RawNavClient>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RawNavGroup {
+    #[serde(default, deserialize_with = "de_flexible_i64")]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RawNavClient {
+    #[serde(default, deserialize_with = "de_flexible_i64")]
+    pub id: i64,
+    #[serde(default, rename = "override", deserialize_with = "de_flexible_bool")]
+    pub has_override: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

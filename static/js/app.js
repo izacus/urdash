@@ -384,7 +384,7 @@
             count++;
           }
         });
-        showToast(count > 0 ? `Reset ${count} override(s) to inherited defaults` : "All fields are already inherited");
+        showToast(count > 0 ? `Reset ${count} override(s) — click Save to apply` : "All fields are already inherited");
       }
       return;
     }
@@ -456,7 +456,7 @@
         control.disabled = next.disabled;
         if (next.restoreValue !== null) {
           if (control.type === "checkbox") {
-            control.checked = next.restoreValue === "true";
+            control.checked = next.restoreValue === "true" || next.restoreValue === "1";
           } else {
             control.value = next.restoreValue;
           }

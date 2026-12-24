@@ -40,12 +40,17 @@ impl FakeUrBackup {
         let server_excludes: Arc<Mutex<String>> =
             Arc::new(Mutex::new("*:\\pagefile.sys;*.tmp".to_string()));
         let client_excludes: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let fake_groups: Arc<Mutex<Vec<(i64, String)>>> = Arc::new(Mutex::new(vec![
+            (1, "Windows".to_string()),
+            (2, "Linux".to_string()),
+        ]));
 
         let calls_ref = calls.clone();
         let expire_ref = expire_sessions.clone();
         let indexing_ref = indexing_progress.clone();
         let server_excludes_ref = server_excludes.clone();
         let client_excludes_ref = client_excludes.clone();
+        let fake_groups_ref = fake_groups.clone();
         let expected_pw = compute_login_hash(valid_password, "livesalt", "livernd", Some(100));
 
         let app = Router::new()
@@ -147,37 +152,87 @@ impl FakeUrBackup {
                         }
                         "settings" => {
                             let sa = body.get("sa").map(|s| s.as_str()).unwrap_or("");
-                            if sa == "general_save" {
+                            if sa == "groupadd" {
+                                if let Some(name) = body.get("name").filter(|s| !s.trim().is_empty()) {
+                                    let mut grps = fake_groups_ref.lock().unwrap();
+                                    let next_id = grps.iter().map(|(id, _)| *id).max().unwrap_or(0) + 1;
+                                    grps.push((next_id, name.clone()));
+                                }
+                                Json(json!({ "add_ok": true }))
+                            } else if sa == "groupremove" {
+                                if let Some(gid) = body.get("id").and_then(|s| s.parse::<i64>().ok()) {
+                                    fake_groups_ref.lock().unwrap().retain(|(id, _)| *id != gid);
+                                }
+                                Json(json!({ "delete_ok": true }))
+                            } else if sa == "navitems" {
+                                let mut groups_json = vec![json!({ "id": 0, "name": "" })];
+                                for (id, name) in fake_groups_ref.lock().unwrap().iter() {
+                                    groups_json.push(json!({ "id": id, "name": name }));
+                                }
+                                Json(json!({
+                                    "navitems": {
+                                        "groups": groups_json,
+                                        "clients": [
+                                            { "id": 1, "override": false },
+                                            { "id": 99, "override": true }
+                                        ]
+                                    }
+                                }))
+                            } else if sa == "general_save" {
                                 if let Some(ex) = body.get("exclude_files") {
                                     *server_excludes_ref.lock().unwrap() = ex.clone();
                                 }
                                 Json(json!({ "saved_ok": true }))
                             } else if sa == "clientsettings_save" {
-                                if let Some(ex) = body.get("exclude_files") {
-                                    *client_excludes_ref.lock().unwrap() = Some(ex.clone());
+                                let t_cid = body
+                                    .get("t_clientid")
+                                    .and_then(|s| s.parse::<i64>().ok())
+                                    .unwrap_or(0);
+                                if t_cid > 0 {
+                                    if let Some(ex) = body.get("exclude_files") {
+                                        *client_excludes_ref.lock().unwrap() = Some(ex.clone());
+                                    }
                                 }
                                 Json(json!({ "saved_ok": true }))
                             } else if sa == "clientsettings" {
+                                let t_cid = body
+                                    .get("t_clientid")
+                                    .and_then(|s| s.parse::<i64>().ok())
+                                    .unwrap_or(0);
                                 let srv_ex = server_excludes_ref.lock().unwrap().clone();
-                                let cli_ex = client_excludes_ref.lock().unwrap().clone();
-                                let ex_obj = match cli_ex {
-                                    Some(val) => json!({
-                                        "value": val,
-                                        "value_group": srv_ex,
-                                        "use": 1
-                                    }),
-                                    None => json!({
-                                        "value": "",
-                                        "value_group": srv_ex,
-                                        "use": 2
-                                    }),
-                                };
-                                Json(json!({
-                                    "settings": {
-                                        "exclude_files": ex_obj,
-                                        "update_freq_incr": { "value": "5", "value_group": "5", "use": 2 }
-                                    }
-                                }))
+                                if t_cid < 0 {
+                                    // Group scope (negative t_clientid)
+                                    Json(json!({
+                                        "settings": {
+                                            "exclude_files": {
+                                                "value": "/group-only/*",
+                                                "value_group": srv_ex,
+                                                "use": 3
+                                            },
+                                            "max_file_incr": { "value": "21", "value_group": "30", "use": 1 }
+                                        }
+                                    }))
+                                } else {
+                                    let cli_ex = client_excludes_ref.lock().unwrap().clone();
+                                    let ex_obj = match cli_ex {
+                                        Some(val) => json!({
+                                            "value": val,
+                                            "value_group": srv_ex,
+                                            "use": 1
+                                        }),
+                                        None => json!({
+                                            "value": "",
+                                            "value_group": srv_ex,
+                                            "use": 2
+                                        }),
+                                    };
+                                    Json(json!({
+                                        "settings": {
+                                            "exclude_files": ex_obj,
+                                            "update_freq_incr": { "value": "5", "value_group": "5", "use": 2 }
+                                        }
+                                    }))
+                                }
                             } else {
                                 let srv_ex = server_excludes_ref.lock().unwrap().clone();
                                 Json(json!({
@@ -185,6 +240,7 @@ impl FakeUrBackup {
                                         "backupfolder": "/live-backups",
                                         "max_sim_backups": "4",
                                         "global_soft_fs_quota": "800G",
+                                        "no_images": "1",
                                         "exclude_files": { "value": srv_ex }
                                     }
                                 }))

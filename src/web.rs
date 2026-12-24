@@ -745,19 +745,36 @@ fn json_scalar_to_string(v: &serde_json::Value) -> Option<String> {
 }
 
 fn format_setting_value(raw: String, kind: &str) -> String {
-    if kind == "list" {
-        api::v2_5::dto::split_semicolon_patterns(&raw).join("\n")
-    } else {
-        raw
+    match kind {
+        "list" => api::v2_5::dto::split_semicolon_patterns(&raw).join("\n"),
+        "bool" => {
+            if matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            ) {
+                "true".into()
+            } else {
+                "false".into()
+            }
+        }
+        _ => raw,
     }
 }
 
-fn clear_mock_setting_defaults(fields: &mut [SettingField]) {
+fn clear_mock_setting_defaults(
+    fields: &mut [SettingField],
+    inherited_label: &str,
+    default_source: &str,
+    default_use_code: u8,
+) {
     for f in fields {
         f.value.clear();
         f.inherited_value.clear();
+        f.inherited_label = inherited_label.into();
+        f.source = default_source.into();
+        f.source_label = inherited_label.into();
         f.is_overridden = false;
-        f.source_label = f.inherited_label.clone();
+        f.use_code = default_use_code;
     }
 }
 
@@ -777,6 +794,7 @@ fn apply_live_settings(
     mut fields: Vec<SettingField>,
     live_map: &serde_json::Map<String, serde_json::Value>,
     scope_label: &str,
+    scope_kind: &str,
 ) -> Vec<SettingField> {
     if live_map.is_empty() {
         return fields;
@@ -803,6 +821,9 @@ fn apply_live_settings(
             }
 
             if let Some(code) = use_code {
+                if (1..=7).contains(&code) {
+                    f.use_code = code as u8;
+                }
                 let use_val = (code & 1) != 0;
                 let use_grp = (code & 2) != 0;
                 let use_cli = (code & 4) != 0;
@@ -837,12 +858,15 @@ fn apply_live_settings(
 
                 if use_val && (use_grp || use_cli) {
                     f.is_overridden = true;
+                    f.source = scope_kind.into();
                     f.source_label = format!("Merged on {scope_label}");
                 } else if use_val {
                     f.is_overridden = true;
+                    f.source = scope_kind.into();
                     f.source_label = format!("Overridden on {scope_label}");
                 } else if use_cli {
                     f.is_overridden = true;
+                    f.source = "client".into();
                     f.source_label = "Configured on client".into();
                 } else if use_grp {
                     f.is_overridden = false;
@@ -859,10 +883,14 @@ fn apply_live_settings(
                 let code = use_val
                     .as_i64()
                     .or_else(|| use_val.as_str().and_then(|s| s.trim().parse::<i64>().ok()));
+                if let Some(c) = code.filter(|c| (1..=7).contains(c)) {
+                    f.use_code = c as u8;
+                }
                 let overridden = matches!(code, Some(c) if (c & (1 | 4)) != 0)
                     || matches!(use_val, serde_json::Value::Bool(true));
                 f.is_overridden = overridden;
                 if overridden {
+                    f.source = scope_kind.into();
                     f.source_label = format!("Overridden on {scope_label}");
                 }
             }
@@ -960,6 +988,7 @@ fn display_server_host(headers: &HeaderMap, api_base_url: &str) -> String {
 struct LiveContext {
     store: MockStore,
     live: Option<(Arc<dyn UrBackupApi>, String)>,
+    server_settings_map: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<LiveContext, Response> {
@@ -967,6 +996,7 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         return Ok(LiveContext {
             store: state.mock.clone(),
             live: None,
+            server_settings_map: None,
         });
     };
 
@@ -989,13 +1019,14 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         return Err(res);
     };
 
-    let (status_res, progress_res, usage_res, graph_res, logs_res, settings_res, detected_version) = tokio::join!(
+    let (status_res, progress_res, usage_res, graph_res, logs_res, settings_res, nav_res, detected_version) = tokio::join!(
         api.status(&session.ses),
         api.progress(&session.ses),
         api.usage(&session.ses),
         api.usage_graph(&session.ses, "day", None),
         api.logs(&session.ses, None),
         api.get_settings(&session.ses, &SettingsScope::Server),
+        api.settings_nav(&session.ses),
         api.server_version(),
     );
 
@@ -1125,6 +1156,43 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         mock_mode: false,
     };
 
+    let nav = nav_res.unwrap_or_default();
+    if !nav.client_overrides.is_empty() {
+        for c in &mut clients {
+            if let Some(&ovr) = nav.client_overrides.get(&c.id) {
+                c.has_overrides = ovr;
+            }
+        }
+    }
+
+    // Build real UrBackup groups from navitems (includes empty groups with real positive IDs,
+    // excludes synthetic "Default" which is group 0 = Server Defaults).
+    let live_groups: Vec<GroupInfo> = if !nav.groups.is_empty() {
+        nav.groups
+            .into_iter()
+            .map(|(gid, name)| {
+                let members = clients
+                    .iter()
+                    .filter(|c| c.group == name)
+                    .map(|c| c.name.clone())
+                    .collect();
+                GroupInfo {
+                    id: gid,
+                    name,
+                    members,
+                    description: "Configured on UrBackup server".into(),
+                    overrides_count: 0,
+                }
+            })
+            .collect()
+    } else {
+        status
+            .groups
+            .into_iter()
+            .filter(|g| !g.name.eq_ignore_ascii_case("default"))
+            .collect()
+    };
+
     let store = MockStore {
         overview,
         clients,
@@ -1133,13 +1201,18 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         snapshots: Vec::new(),
         logs,
         storage_series_day,
-        groups: status.groups,
+        groups: live_groups,
         server_settings: state.mock.server_settings.clone(),
     };
 
     Ok(LiveContext {
         store,
         live: Some((api.clone(), session.ses)),
+        server_settings_map: if server_settings_map.is_empty() {
+            None
+        } else {
+            Some(server_settings_map)
+        },
     })
 }
 
@@ -1629,10 +1702,27 @@ async fn client_detail(
     };
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
     let mut client_fields = store.effective_settings_for(client);
-    if let Some((api, ses)) = &ctx.live {
-        clear_mock_setting_defaults(&mut client_fields);
-        if let Ok(live_map) = api.get_settings(ses, &SettingsScope::Client(id)).await {
-            client_fields = apply_live_settings(client_fields, &live_map, &client.name);
+    if active_tab == "settings" {
+        if let Some((api, ses)) = &ctx.live {
+            let (inh_label, inh_src) =
+                if !client.group.is_empty() && !client.group.eq_ignore_ascii_case("default") {
+                    (format!("Inherited from {}", client.group), "group")
+                } else {
+                    ("Inherited from Server".to_string(), "server")
+                };
+            clear_mock_setting_defaults(&mut client_fields, &inh_label, inh_src, 2);
+            match api.get_settings(ses, &SettingsScope::Client(id)).await {
+                Ok(live_map) => {
+                    client_fields =
+                        apply_live_settings(client_fields, &live_map, &client.name, "client");
+                }
+                Err(err) => {
+                    crate::log_warn!(
+                        "settings",
+                        "Failed to load live client settings (client_id={id}): {err}"
+                    );
+                }
+            }
         }
     }
     let setting_sections = group_settings_by_category(client_fields);
@@ -2639,24 +2729,66 @@ async fn settings(
 
     let mut fields = fields;
     if let Some((api, ses)) = &ctx.live {
-        let api_scope = match active_scope.as_str() {
-            "group" => SettingsScope::Group(scope_target.clone()),
-            "client" => scope_target
-                .parse::<u64>()
-                .map(SettingsScope::Client)
-                .unwrap_or(SettingsScope::Server),
-            _ => SettingsScope::Server,
-        };
-        clear_mock_setting_defaults(&mut fields);
-        match api.get_settings(ses, &api_scope).await {
-            Ok(live_map) => {
-                fields = apply_live_settings(fields, &live_map, &scope_name);
+        match active_scope.as_str() {
+            "group" => {
+                clear_mock_setting_defaults(&mut fields, "Inherited from Server", "server", 2);
+                match api
+                    .get_settings(ses, &SettingsScope::Group(scope_target.clone()))
+                    .await
+                {
+                    Ok(live_map) => {
+                        fields = apply_live_settings(fields, &live_map, &scope_name, "group");
+                    }
+                    Err(err) => {
+                        crate::log_warn!(
+                            "settings",
+                            "Failed to load live group settings (group={scope_target}): {err}"
+                        );
+                    }
+                }
             }
-            Err(err) => {
-                crate::log_warn!(
-                    "settings",
-                    "Failed to load live settings (scope={api_scope:?}): {err}"
-                );
+            "client" => {
+                let cid = scope_target.parse::<u64>().unwrap_or(0);
+                let client_group = store
+                    .client_by_id(cid)
+                    .map(|c| c.group.as_str())
+                    .unwrap_or("");
+                let (inh_label, inh_src) =
+                    if !client_group.is_empty() && !client_group.eq_ignore_ascii_case("default") {
+                        (format!("Inherited from {client_group}"), "group")
+                    } else {
+                        ("Inherited from Server".to_string(), "server")
+                    };
+                clear_mock_setting_defaults(&mut fields, &inh_label, inh_src, 2);
+                match api.get_settings(ses, &SettingsScope::Client(cid)).await {
+                    Ok(live_map) => {
+                        fields = apply_live_settings(fields, &live_map, &scope_name, "client");
+                    }
+                    Err(err) => {
+                        crate::log_warn!(
+                            "settings",
+                            "Failed to load live client settings (client_id={cid}): {err}"
+                        );
+                    }
+                }
+            }
+            _ => {
+                clear_mock_setting_defaults(&mut fields, "Server default", "server", 1);
+                if let Some(live_map) = &ctx.server_settings_map {
+                    fields = apply_live_settings(fields, live_map, &scope_name, "server");
+                } else {
+                    match api.get_settings(ses, &SettingsScope::Server).await {
+                        Ok(live_map) => {
+                            fields = apply_live_settings(fields, &live_map, &scope_name, "server");
+                        }
+                        Err(err) => {
+                            crate::log_warn!(
+                                "settings",
+                                "Failed to load live server settings: {err}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }

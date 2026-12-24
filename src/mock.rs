@@ -399,18 +399,21 @@ impl MockStore {
 
         let groups = vec![
             GroupInfo {
+                id: 1,
                 name: "Windows".into(),
                 members: vec!["laptop-01".into(), "workstation-02".into()],
                 description: "Workstations with VSS shadow copies and workstation exclude patterns".into(),
-                overrides_count: 2,
+                overrides_count: 1,
             },
             GroupInfo {
+                id: 2,
                 name: "Linux servers".into(),
                 members: vec!["pi-home".into(), "web-srv-01".into()],
                 description: "Debian 13 servers backing up /etc, /home, /var/lib, and service state".into(),
                 overrides_count: 2,
             },
             GroupInfo {
+                id: 3,
                 name: "Linux".into(),
                 members: vec![],
                 description: "General Linux desktop/laptop profile".into(),
@@ -430,6 +433,7 @@ impl MockStore {
                     source: "server".into(),
                     source_label: "Server default".into(),
                     is_overridden: false,
+                    use_code: 1,
                     help: help.into(),
                     kind: kind.into(),
                 }
@@ -481,8 +485,8 @@ impl MockStore {
                 "image_file_format",
                 "Image backup format",
                 "Image Backups",
-                "VHDZ (compressed)",
-                "Container format for Windows/Linux volume image backups.",
+                "vhdz",
+                "Container format for Windows/Linux volume image backups (vhd or vhdz).",
                 "text",
             ),
             mk_server_setting(
@@ -495,10 +499,10 @@ impl MockStore {
             ),
             mk_server_setting(
                 "update_freq_incr",
-                "Incremental file backup interval",
+                "Incremental file backup interval (seconds)",
                 "File Backups",
-                "24 hours",
-                "How often incremental file backups are scheduled.",
+                "86400",
+                "Interval in seconds between incremental file backups (e.g. 18000 = 5h, 86400 = 24h).",
                 "text",
             ),
             mk_server_setting(
@@ -533,8 +537,11 @@ impl MockStore {
         let mut fields: Vec<SettingField> = self
             .server_settings
             .iter()
-            // Server-only storage/concurrency settings are not overridable per group/client
-            .filter(|f| f.category != "Server")
+            // Server-only storage, concurrency, and global image settings are not overridable per group/client in UrBackup 2.5.x
+            .filter(|f| {
+                f.category != "Server"
+                    && !matches!(f.key.as_str(), "no_images" | "image_file_format")
+            })
             .cloned()
             .collect();
 
@@ -544,6 +551,7 @@ impl MockStore {
             f.source = "server".into();
             f.source_label = "Inherited from Server".into();
             f.is_overridden = false;
+            f.use_code = 2;
 
             match (group_name, f.key.as_str()) {
                 ("Windows", "exclude_files") => {
@@ -551,30 +559,28 @@ impl MockStore {
                     f.source = "group".into();
                     f.source_label = "Overridden on Windows".into();
                     f.is_overridden = true;
-                }
-                ("Windows", "image_file_format") => {
-                    f.value = "VHDZ (compressed, CBT)".into();
-                    f.source = "group".into();
-                    f.source_label = "Overridden on Windows".into();
-                    f.is_overridden = true;
+                    f.use_code = 1;
                 }
                 ("Linux servers", "exclude_files") => {
                     f.value = "/tmp/*\n/var/cache/*\n/var/tmp/*\n*.swp".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Linux servers".into();
                     f.is_overridden = true;
+                    f.use_code = 1;
                 }
                 ("Linux servers", "max_file_incr") => {
                     f.value = "21".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Linux servers".into();
                     f.is_overridden = true;
+                    f.use_code = 1;
                 }
                 ("Linux", "exclude_files") => {
                     f.value = "/tmp/*\n~/.cache/*\n*/node_modules/*".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Linux".into();
                     f.is_overridden = true;
+                    f.use_code = 1;
                 }
                 _ => {}
             }
@@ -598,17 +604,20 @@ impl MockStore {
             f.source = if f.is_overridden { "group".into() } else { "server".into() };
             f.source_label = parent_label;
             f.is_overridden = false;
+            f.use_code = 2;
 
             if client.name == "laptop-01" && f.key == "update_freq_incr" {
-                f.value = "12 hours".into();
+                f.value = "43200".into();
                 f.source = "client".into();
                 f.source_label = "Overridden on laptop-01".into();
                 f.is_overridden = true;
+                f.use_code = 1;
             } else if client.name == "web-srv-01" && f.key == "max_file_incr" {
                 f.value = "14".into();
                 f.source = "client".into();
                 f.source_label = "Overridden on web-srv-01".into();
                 f.is_overridden = true;
+                f.use_code = 1;
             }
         }
         fields

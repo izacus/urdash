@@ -125,6 +125,14 @@ pub enum RestoreMode {
     OriginalDestination,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SettingsNav {
+    /// Real UrBackup groups with `id > 0` (`(id, name)`). Group `0` is Server Defaults.
+    pub groups: Vec<(i64, String)>,
+    /// Per-client `override` flag from `a=settings&sa=navitems`.
+    pub client_overrides: HashMap<u64, bool>,
+}
+
 #[async_trait]
 pub trait UrBackupApi: Send + Sync {
     fn version(&self) -> ServerApiVersion;
@@ -160,6 +168,9 @@ pub trait UrBackupApi: Send + Sync {
         ses: &str,
         scope: &SettingsScope,
     ) -> Result<serde_json::Map<String, serde_json::Value>, ApiError>;
+    async fn settings_nav(&self, _ses: &str) -> Result<SettingsNav, ApiError> {
+        Ok(SettingsNav::default())
+    }
     async fn save_settings(
         &self,
         ses: &str,

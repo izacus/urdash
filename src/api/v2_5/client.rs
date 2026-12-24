@@ -4,7 +4,7 @@ use super::auth::compute_login_hash;
 use super::dto::*;
 use crate::api::{
     ApiError, AuthSession, BackupTriggerKind, ClientOptions, ClientUsage, RestoreTarget,
-    ServerApiVersion, ServerHealth, SettingsScope, StatusSnapshot, UrBackupApi,
+    ServerApiVersion, ServerHealth, SettingsNav, SettingsScope, StatusSnapshot, UrBackupApi,
 };
 use crate::mock::{encode_uri_component, sanitize_path};
 use crate::models::*;
@@ -196,6 +196,36 @@ fn fmt_unix(ts: Option<i64>) -> String {
     format!("{d:02}.{m:02}.{year:04} {hour:02}:{min:02}")
 }
 
+impl UrBackupV25Client {
+    /// Resolves a UrBackup client group name to its positive numeric ID via `a=settings&sa=navitems`.
+    /// Never returns `0` (Server Defaults) so group reads/writes/deletes can never accidentally
+    /// target or wipe Server Defaults (`t_clientid = 0`).
+    async fn resolve_group_id(&self, ses: &str, group_name: &str) -> Result<i64, ApiError> {
+        let target = group_name.trim();
+        if target.is_empty() || target.eq_ignore_ascii_case("default") {
+            return Err(ApiError::ServerError(
+                "Default group uses Server Defaults; edit Server scope instead".into(),
+            ));
+        }
+        let nav = self.settings_nav(ses).await?;
+        if let Some((id, _)) = nav
+            .groups
+            .iter()
+            .find(|(id, name)| *id > 0 && name == target)
+            .or_else(|| {
+                nav.groups
+                    .iter()
+                    .find(|(id, name)| *id > 0 && name.eq_ignore_ascii_case(target))
+            })
+        {
+            return Ok(*id);
+        }
+        Err(ApiError::ServerError(format!(
+            "Group '{target}' was not found on UrBackup server"
+        )))
+    }
+}
+
 #[async_trait]
 impl UrBackupApi for UrBackupV25Client {
     fn version(&self) -> ServerApiVersion {
@@ -326,6 +356,7 @@ impl UrBackupApi for UrBackupV25Client {
         let groups = group_members
             .into_iter()
             .map(|(name, members)| GroupInfo {
+                id: 0,
                 name,
                 members,
                 description: "Configured on UrBackup server".into(),
@@ -643,8 +674,9 @@ impl UrBackupApi for UrBackupV25Client {
                 req.insert("sa".into(), json!("general"));
             }
             SettingsScope::Group(name) => {
+                let gid = self.resolve_group_id(ses, name).await?;
                 req.insert("sa".into(), json!("clientsettings"));
-                req.insert("t_groupname".into(), json!(name));
+                req.insert("t_clientid".into(), json!(-gid));
             }
             SettingsScope::Client(cid) => {
                 req.insert("sa".into(), json!("clientsettings"));
@@ -653,6 +685,26 @@ impl UrBackupApi for UrBackupV25Client {
         }
         let raw: SettingsResponse = self.rpc_post("settings", Some(ses), req).await?;
         Ok(raw.settings)
+    }
+
+    async fn settings_nav(&self, ses: &str) -> Result<SettingsNav, ApiError> {
+        let mut req = Map::new();
+        req.insert("sa".into(), json!("navitems"));
+        let raw: SettingsResponse = self.rpc_post("settings", Some(ses), req).await?;
+        let mut nav = SettingsNav::default();
+        if let Some(items) = raw.navitems {
+            for g in items.groups {
+                if g.id > 0 && !g.name.trim().is_empty() {
+                    nav.groups.push((g.id, g.name));
+                }
+            }
+            for c in items.clients {
+                if c.id > 0 {
+                    nav.client_overrides.insert(c.id as u64, c.has_override);
+                }
+            }
+        }
+        Ok(nav)
     }
 
     async fn save_settings(
@@ -667,8 +719,9 @@ impl UrBackupApi for UrBackupV25Client {
                 req.insert("sa".into(), json!("general_save"));
             }
             SettingsScope::Group(name) => {
+                let gid = self.resolve_group_id(ses, name).await?;
                 req.insert("sa".into(), json!("clientsettings_save"));
-                req.insert("t_groupname".into(), json!(name));
+                req.insert("t_clientid".into(), json!(-gid));
             }
             SettingsScope::Client(cid) => {
                 req.insert("sa".into(), json!("clientsettings_save"));
@@ -783,9 +836,10 @@ impl UrBackupApi for UrBackupV25Client {
     }
 
     async fn delete_group(&self, ses: &str, name: &str) -> Result<(), ApiError> {
+        let gid = self.resolve_group_id(ses, name).await?;
         let mut req = Map::new();
         req.insert("sa".into(), json!("groupremove"));
-        req.insert("name".into(), json!(name));
+        req.insert("id".into(), json!(gid));
         let _: Value = self.rpc_post("settings", Some(ses), req).await?;
         Ok(())
     }

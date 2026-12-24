@@ -195,7 +195,7 @@
               </div>
             </div>
             <div>
-              <input type="hidden" name="{{ f.key }}.use" value="{% if f.is_overridden %}1{% else %}2{% endif %}" data-use-input />
+              <input type="hidden" name="{{ f.key }}.use" value="{{ f.use_code }}" data-use-input />
               {% if f.kind == "list" %}
                 <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
               {% else if f.kind == "bool" %}

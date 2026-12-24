@@ -1724,6 +1724,109 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             assert_eq!(last_save.1.get("exclude_files").map(|s| s.as_str()), Some(""));
             assert_eq!(last_save.1.get("default_dirs").map(|s| s.as_str()), Some("/etc;/home"));
         }
+
+        // 6. Server scope normalizes UrBackup bool "1" -> checked checkbox;
+        //    Group & Client scopes do NOT display server-only settings (no_images / image_file_format).
+        assert!(html.contains("id=\"set-no_images\"") && html.contains("checked"));
+        assert!(!html_ovr.contains("id=\"set-no_images\""));
+        assert!(!html_ovr.contains("id=\"set-image_file_format\""));
+
+        // 7. Group scope resolves real negative t_clientid (-1 for Windows), merges use=3 lists,
+        //    preserves value="3" on [data-use-input], and NEVER targets t_clientid=0!
+        let r_grp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings?scope=group&target=Windows")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_grp.status(), StatusCode::OK);
+        let html_grp = String::from_utf8_lossy(&r_grp.into_body().collect().await.unwrap().to_bytes()).to_string();
+        assert!(html_grp.contains("/group-only/*"));
+        assert!(html_grp.contains("/usr/local/var/urbackup/data/*"));
+        assert!(html_grp.contains("Merged on Windows"));
+        assert!(html_grp.contains("name=\"exclude_files.use\" value=\"3\""));
+        assert!(!html_grp.contains("id=\"set-no_images\""));
+
+        let r_grp_save = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("_scope=group&_target=Windows&max_file_incr=15"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_grp_save.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_grp_save.headers().get(header::LOCATION).unwrap(),
+            "/settings?scope=group&target=Windows&saved=ok"
+        );
+        {
+            let calls = fake.calls.lock().unwrap();
+            let grp_save = calls
+                .iter()
+                .rev()
+                .find(|(a, b)| {
+                    a == "settings"
+                        && b.get("sa").map(|s| s.as_str()) == Some("clientsettings_save")
+                        && b.get("max_file_incr").map(|s| s.as_str()) == Some("15")
+                })
+                .expect("expected group clientsettings_save call");
+            assert_eq!(grp_save.1.get("t_clientid").map(|s| s.as_str()), Some("-1"));
+        }
+
+        // 8. Saving to "Default" or unknown group is rejected (saved=err) — NEVER touches t_clientid=0!
+        let r_bad_grp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("_scope=group&_target=Default&max_file_incr=99"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r_bad_grp.headers().get(header::LOCATION).unwrap(),
+            "/settings?scope=group&target=Default&saved=err"
+        );
+
+        // 9. Deleting a group sends numeric id=2 (Linux), NOT name="Linux"
+        let r_del_grp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings/groups/delete")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("name=Linux"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_del_grp.status(), StatusCode::SEE_OTHER);
+        {
+            let calls = fake.calls.lock().unwrap();
+            let grp_del = calls
+                .iter()
+                .rev()
+                .find(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("groupremove"))
+                .expect("expected groupremove call");
+            assert_eq!(grp_del.1.get("id").map(|s| s.as_str()), Some("2"));
+        }
     }
 
     #[tokio::test]
