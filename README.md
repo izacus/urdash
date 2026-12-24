@@ -21,9 +21,9 @@ A fast, single-binary, responsive external web UI for **UrBackup Server (tested 
 cargo build --release
 ```
 
-### Run in Mock Mode (Default)
+### Run in Mock Mode
 ```bash
-./target/release/urdash
+./target/release/urdash --bind 127.0.0.1:3000 --https-bind 127.0.0.1:3443
 # UrDash listening on http://127.0.0.1:3000 AND https://127.0.0.1:3443 (self-signed TLS, session idle TTL 1800s)
 ```
 
@@ -90,12 +90,12 @@ docker run --rm -p 3000:3000 -p 3443:3443 -e URBACKUP_URL="https://backup.exampl
 
 ## Configuration (Environment Variables & CLI Flags)
 
-Every environment variable can also be passed as a CLI flag (CLI flags take precedence over environment variables; run `urdash --help` for full usage).
+Every environment variable can also be passed as a CLI flag (CLI flags take precedence over environment variables; run `urdash --help` for full usage). Omitting either bind disables that protocol; omitting both prints a warning and exits.
 
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
-| `URDASH_BIND` | `-b`, `--bind <ADDR>` | `127.0.0.1:3000` | HTTP listen address and port (`0.0.0.0:3000` in Docker). |
-| `URDASH_HTTPS_BIND` | `--https-bind <ADDR>` | `127.0.0.1:3443` | HTTPS listen address and port (`0.0.0.0:3443` in Docker; set to `off` to disable). |
+| `URDASH_BIND` | `-b`, `--bind <ADDR>` | *(unset; `0.0.0.0:3000` in Docker)* | HTTP listen address and port (unset or `off` to disable HTTP). |
+| `URDASH_HTTPS_BIND` | `--https-bind <ADDR>` | *(unset; `0.0.0.0:3443` in Docker)* | HTTPS listen address and port with auto-generated self-signed cert (unset or `off` to disable HTTPS). |
 | `URDASH_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely. |
 | `URDASH_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
 | `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |

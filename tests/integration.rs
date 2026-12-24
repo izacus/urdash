@@ -1005,6 +1005,34 @@ use urdash::web::{build_app, parse_env_bool, AppState};
     fn cli_flags_parse_all_env_vars_and_override_env_values() {
         use urdash::config::{Config, ParseOutcome};
 
+        // Neither HTTP nor HTTPS bind set -> has_any_listener() is false
+        let ParseOutcome::Config(empty) = Config::parse(&[], |_| None).unwrap() else {
+            panic!("expected Config");
+        };
+        assert_eq!(empty.effective_http_bind(), None);
+        assert_eq!(empty.effective_https_bind(), None);
+        assert!(!empty.has_any_listener());
+
+        // Only HTTP set -> listens on HTTP only
+        let ParseOutcome::Config(http_only) =
+            Config::parse(&["--bind".into(), "127.0.0.1:3000".into()], |_| None).unwrap()
+        else {
+            panic!("expected Config");
+        };
+        assert_eq!(http_only.effective_http_bind(), Some("127.0.0.1:3000"));
+        assert_eq!(http_only.effective_https_bind(), None);
+        assert!(http_only.has_any_listener());
+
+        // Only HTTPS set -> listens on HTTPS only
+        let ParseOutcome::Config(https_only) =
+            Config::parse(&["--https-bind".into(), "127.0.0.1:3443".into()], |_| None).unwrap()
+        else {
+            panic!("expected Config");
+        };
+        assert_eq!(https_only.effective_http_bind(), None);
+        assert_eq!(https_only.effective_https_bind(), Some("127.0.0.1:3443"));
+        assert!(https_only.has_any_listener());
+
         let env = |k: &str| match k {
             "URDASH_BIND" => Some("0.0.0.0:4000".into()),
             "URDASH_HTTPS_BIND" => Some("0.0.0.0:4443".into()),
@@ -1016,18 +1044,18 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             _ => None,
         };
 
-        // Env-only fallback
+        // Env-only fallback (both set)
         let ParseOutcome::Config(from_env) = Config::parse(&[], env).unwrap() else {
             panic!("expected Config");
         };
-        assert_eq!(from_env.http_bind, "0.0.0.0:4000");
-        assert_eq!(from_env.https_bind, "0.0.0.0:4443");
+        assert_eq!(from_env.effective_http_bind(), Some("0.0.0.0:4000"));
+        assert_eq!(from_env.effective_https_bind(), Some("0.0.0.0:4443"));
         assert!(!from_env.tls_disabled);
         assert_eq!(from_env.tls_hosts, vec!["env.lan"]);
         assert_eq!(from_env.session_idle_secs, 900);
         assert_eq!(from_env.urbackup_url.as_deref(), Some("https://env.example"));
         assert!(!from_env.insecure_tls);
-        assert!(from_env.https_enabled());
+        assert!(from_env.has_any_listener());
 
         // CLI overrides every env var (both --flag val and --flag=val forms)
         let args: Vec<String> = vec![
@@ -1045,14 +1073,25 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         let ParseOutcome::Config(from_cli) = Config::parse(&args, env).unwrap() else {
             panic!("expected Config");
         };
-        assert_eq!(from_cli.http_bind, "127.0.0.1:8080");
-        assert_eq!(from_cli.https_bind, "127.0.0.1:8443");
+        assert_eq!(from_cli.effective_http_bind(), Some("127.0.0.1:8080"));
+        assert_eq!(from_cli.effective_https_bind(), None);
         assert!(from_cli.tls_disabled);
-        assert!(!from_cli.https_enabled());
+        assert!(from_cli.has_any_listener());
         assert_eq!(from_cli.tls_hosts, vec!["a.lan", "b.lan"]);
         assert_eq!(from_cli.session_idle_secs, 3600);
         assert_eq!(from_cli.urbackup_url.as_deref(), Some("https://cli.example"));
         assert!(from_cli.insecure_tls);
+
+        // Explicitly setting both to "off" leaves zero listeners
+        let ParseOutcome::Config(both_off) = Config::parse(
+            &["--bind=off".into(), "--https-bind=off".into()],
+            env,
+        )
+        .unwrap()
+        else {
+            panic!("expected Config");
+        };
+        assert!(!both_off.has_any_listener());
 
         // --help, --version, and error cases
         assert!(matches!(

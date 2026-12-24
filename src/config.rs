@@ -6,8 +6,8 @@ use crate::web::parse_env_bool;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    pub http_bind: String,
-    pub https_bind: String,
+    pub http_bind: Option<String>,
+    pub https_bind: Option<String>,
     pub tls_disabled: bool,
     pub tls_hosts: Vec<String>,
     pub session_idle_secs: u64,
@@ -28,9 +28,9 @@ UrDash — Modern external single-binary web UI for UrBackup Server
 USAGE:
     urdash [OPTIONS]
 
-OPTIONS (CLI flags override environment variables):
-    -b, --bind <ADDR>              HTTP listen address [env: URDASH_BIND] [default: 127.0.0.1:3000]
-        --https-bind <ADDR>        HTTPS listen address or 'off' [env: URDASH_HTTPS_BIND] [default: 127.0.0.1:3443]
+OPTIONS (CLI flags override environment variables; omit a bind to disable that protocol):
+    -b, --bind <ADDR>              HTTP listen address or 'off' [env: URDASH_BIND]
+        --https-bind <ADDR>        HTTPS listen address or 'off' [env: URDASH_HTTPS_BIND]
         --tls-disable[=BOOL]       Disable HTTPS listener completely [env: URDASH_TLS_DISABLE]
         --tls-hosts <HOSTS>        Comma-separated SAN hostnames/IPs for self-signed cert [env: URDASH_TLS_HOSTS]
         --session-idle-secs <SEC>  Sliding idle session timeout in seconds (>= 60) [env: URDASH_SESSION_IDLE_SECS] [default: 1800]
@@ -39,6 +39,11 @@ OPTIONS (CLI flags override environment variables):
     -h, --help                     Print this help message and exit
     -V, --version                  Print version and exit
 ";
+
+fn normalize_bind(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("off"))
+}
 
 impl Config {
     pub fn from_env_and_args() -> Result<ParseOutcome, String> {
@@ -52,10 +57,8 @@ impl Config {
         F: Fn(&str) -> Option<String>,
     {
         let mut cfg = Config {
-            http_bind: env("URDASH_BIND")
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "127.0.0.1:3000".into()),
-            https_bind: env("URDASH_HTTPS_BIND").unwrap_or_else(|| "127.0.0.1:3443".into()),
+            http_bind: normalize_bind(env("URDASH_BIND")),
+            https_bind: normalize_bind(env("URDASH_HTTPS_BIND")),
             tls_disabled: parse_env_bool(env("URDASH_TLS_DISABLE").as_deref()),
             tls_hosts: split_hosts(&env("URDASH_TLS_HOSTS").unwrap_or_default()),
             session_idle_secs: env("URDASH_SESSION_IDLE_SECS")
@@ -99,10 +102,10 @@ impl Config {
 
             match flag {
                 "-b" | "--bind" => {
-                    cfg.http_bind = next_value(flag)?;
+                    cfg.http_bind = normalize_bind(Some(next_value(flag)?));
                 }
                 "--https-bind" => {
-                    cfg.https_bind = next_value(flag)?;
+                    cfg.https_bind = normalize_bind(Some(next_value(flag)?));
                 }
                 "--tls-disable" => {
                     cfg.tls_disabled = match inline_val {
@@ -150,10 +153,20 @@ impl Config {
         Ok(ParseOutcome::Config(cfg))
     }
 
-    pub fn https_enabled(&self) -> bool {
-        !self.tls_disabled
-            && !self.https_bind.trim().is_empty()
-            && !self.https_bind.eq_ignore_ascii_case("off")
+    pub fn effective_http_bind(&self) -> Option<&str> {
+        self.http_bind.as_deref()
+    }
+
+    pub fn effective_https_bind(&self) -> Option<&str> {
+        if self.tls_disabled {
+            None
+        } else {
+            self.https_bind.as_deref()
+        }
+    }
+
+    pub fn has_any_listener(&self) -> bool {
+        self.effective_http_bind().is_some() || self.effective_https_bind().is_some()
     }
 }
 

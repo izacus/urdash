@@ -22,6 +22,13 @@ async fn main() {
         }
     };
 
+    if !cfg.has_any_listener() {
+        eprintln!(
+            "WARNING: Neither HTTP (--bind / URDASH_BIND) nor HTTPS (--https-bind / URDASH_HTTPS_BIND) listen address is set. Nothing to serve; exiting."
+        );
+        std::process::exit(1);
+    }
+
     let live_api = cfg.urbackup_url.as_deref().map(|url| {
         if cfg.insecure_tls {
             eprintln!(
@@ -43,62 +50,92 @@ async fn main() {
         api
     });
 
-    let http_state = Arc::new(AppState::configure(
-        live_api.clone(),
-        cfg.session_idle_secs,
-        false,
-    ));
-    let http_app = build_app(http_state);
+    match (cfg.effective_http_bind(), cfg.effective_https_bind()) {
+        (Some(http_bind), Some(https_bind)) => {
+            let http_listener = bind_or_exit("HTTP", http_bind).await;
+            let https_listener = bind_or_exit("HTTPS", https_bind).await;
+            let acceptor = build_acceptor_or_exit(&cfg.tls_hosts);
 
-    let http_listener = match tokio::net::TcpListener::bind(&cfg.http_bind).await {
-        Ok(l) => l,
-        Err(err) => {
-            eprintln!("Failed to bind HTTP {}: {err}", cfg.http_bind);
-            std::process::exit(1);
+            let http_app = build_app(Arc::new(AppState::configure(
+                live_api.clone(),
+                cfg.session_idle_secs,
+                false,
+            )));
+            let https_app = build_app(Arc::new(AppState::configure(
+                live_api,
+                cfg.session_idle_secs,
+                true,
+            )));
+
+            println!(
+                "UrDash listening on http://{http_bind} AND https://{https_bind} (self-signed TLS, session idle TTL {}s)",
+                cfg.session_idle_secs
+            );
+
+            let http_task = async move {
+                if let Err(err) = axum::serve(http_listener, http_app).await {
+                    eprintln!("HTTP server error: {err}");
+                }
+            };
+            let https_task = async move {
+                if let Err(err) = tls::serve_https(https_listener, https_app, acceptor).await {
+                    eprintln!("HTTPS server error: {err}");
+                }
+            };
+            tokio::join!(http_task, https_task);
         }
-    };
-
-    if cfg.https_enabled() {
-        let acceptor = match tls::build_self_signed_acceptor(&cfg.tls_hosts) {
-            Ok(a) => a,
-            Err(err) => {
-                eprintln!("{err}");
-                std::process::exit(1);
-            }
-        };
-        let https_listener = match tokio::net::TcpListener::bind(&cfg.https_bind).await {
-            Ok(l) => l,
-            Err(err) => {
-                eprintln!("Failed to bind HTTPS {}: {err}", cfg.https_bind);
-                std::process::exit(1);
-            }
-        };
-        let https_state = Arc::new(AppState::configure(live_api, cfg.session_idle_secs, true));
-        let https_app = build_app(https_state);
-
-        println!(
-            "UrDash listening on http://{} AND https://{} (self-signed TLS, session idle TTL {}s)",
-            cfg.http_bind, cfg.https_bind, cfg.session_idle_secs
-        );
-
-        let http_task = async move {
+        (Some(http_bind), None) => {
+            let http_listener = bind_or_exit("HTTP", http_bind).await;
+            let http_app = build_app(Arc::new(AppState::configure(
+                live_api,
+                cfg.session_idle_secs,
+                false,
+            )));
+            println!(
+                "UrDash listening on http://{http_bind} (HTTPS not configured, session idle TTL {}s)",
+                cfg.session_idle_secs
+            );
             if let Err(err) = axum::serve(http_listener, http_app).await {
                 eprintln!("HTTP server error: {err}");
+                std::process::exit(1);
             }
-        };
-        let https_task = async move {
+        }
+        (None, Some(https_bind)) => {
+            let https_listener = bind_or_exit("HTTPS", https_bind).await;
+            let acceptor = build_acceptor_or_exit(&cfg.tls_hosts);
+            let https_app = build_app(Arc::new(AppState::configure(
+                live_api,
+                cfg.session_idle_secs,
+                true,
+            )));
+            println!(
+                "UrDash listening on https://{https_bind} (self-signed TLS, HTTP not configured, session idle TTL {}s)",
+                cfg.session_idle_secs
+            );
             if let Err(err) = tls::serve_https(https_listener, https_app, acceptor).await {
                 eprintln!("HTTPS server error: {err}");
+                std::process::exit(1);
             }
-        };
-        tokio::join!(http_task, https_task);
-    } else {
-        println!(
-            "UrDash listening on http://{} (HTTPS disabled, session idle TTL {}s)",
-            cfg.http_bind, cfg.session_idle_secs
-        );
-        if let Err(err) = axum::serve(http_listener, http_app).await {
-            eprintln!("Server error: {err}");
+        }
+        (None, None) => unreachable!("checked by has_any_listener()"),
+    }
+}
+
+async fn bind_or_exit(proto: &str, addr: &str) -> tokio::net::TcpListener {
+    match tokio::net::TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("Failed to bind {proto} {addr}: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn build_acceptor_or_exit(tls_hosts: &[String]) -> tokio_rustls::TlsAcceptor {
+    match tls::build_self_signed_acceptor(tls_hosts) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("{err}");
             std::process::exit(1);
         }
     }
