@@ -19,7 +19,7 @@
     {% else %}
       {% for line in log_lines %}
       <div class="log-row lvl-{{ line.level }}">
-        <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center;font-size:10.5px">{{ line.level }}</span>
+        <span class="{% if line.level == "Error" %}badge badge-err{% else if line.level == "Warning" %}badge badge-warn{% else %}badge badge-neutral{% endif %}" style="justify-content:center">{{ line.level }}</span>
         <span class="faint nowrap log-time" data-ts="{{ line.time }}">{{ line.time }}</span>
         <span style="overflow-wrap:anywhere">{{ line.message }}</span>
       </div>

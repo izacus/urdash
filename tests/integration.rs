@@ -1522,3 +1522,47 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(deep.contains("Page 2 / 3"));
         assert!(deep.contains("data-log-row=\"1015\""));
     }
+
+    #[tokio::test]
+    async fn accessibility_typography_and_landmarks_regression() {
+        let app = build_app(Arc::new(AppState::mock_only()));
+
+        let get_body = |uri: &'static str| {
+            let app = app.clone();
+            async move {
+                let r = app
+                    .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(r.status(), StatusCode::OK);
+                String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).to_string()
+            }
+        };
+
+        // CSS uses Windows-safe standard weights (400/600/700), no antialiased thinning, and explicit control borders
+        let css = get_body("/static/css/vantage.css").await;
+        assert!(!css.contains("font-weight: 550"), "550 collapses to 400 on Windows Segoe UI");
+        assert!(!css.contains("font-weight: 650"), "650 collapses to 600 on Windows Segoe UI");
+        assert!(!css.contains("-webkit-font-smoothing: antialiased"));
+        assert!(css.contains("--border-control:"));
+        assert!(css.contains(".sr-only"));
+
+        // Login page has <main> landmark and <h1> heading
+        let login = get_body("/login").await;
+        assert!(login.contains("<main "));
+        assert!(login.contains("<h1 "));
+
+        // Client detail uses semantic <nav class="tabs"> with aria-current="page" (not invalid role="tablist")
+        // and labels action columns for screen readers
+        let client_overview = get_body("/clients/3?tab=overview").await;
+        assert!(!client_overview.contains("role=\"tablist\""));
+        assert!(client_overview.contains("<nav class=\"tabs\" aria-label=\"Client sections\">"));
+        assert!(client_overview.contains("aria-current=\"page\""));
+        assert!(client_overview.contains("<span class=\"sr-only\">Actions</span>"));
+
+        // Settings uses semantic <nav class="tabs"> and links help text via aria-describedby
+        let settings = get_body("/settings").await;
+        assert!(!settings.contains("role=\"tablist\""));
+        assert!(settings.contains("<nav class=\"tabs\" aria-label=\"Settings scope\">"));
+        assert!(settings.contains("aria-describedby=\"help-"));
+    }

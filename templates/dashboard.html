@@ -44,7 +44,7 @@
     <div class="kpi-label">
       <span>Storage Used</span>
       {% if overview.used_pct > 0.0 %}
-      <span class="mono" style="font-size:11.5px">{{ overview.used_pct }}% of quota</span>
+      <span class="mono" style="font-size:12px">{{ overview.used_pct }}% of quota</span>
       {% endif %}
     </div>
     <div class="kpi-value">{{ overview.used_human }}</div>
@@ -146,7 +146,7 @@
                   <span class="dot {% if c.online %}dot-ok{% else %}dot-muted{% endif %}" aria-hidden="true"></span>
                   <a href="/clients/{{ c.id }}" class="cell-link">{{ c.name }}</a>
                 </div>
-                <div class="faint" style="font-size:11.5px;margin-left:16px">{{ c.os_simple }} · v{{ c.client_version }}</div>
+                <div class="faint" style="font-size:12px;margin-left:16px">{{ c.os_simple }} · v{{ c.client_version }}</div>
               </td>
               <td>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
@@ -182,7 +182,7 @@
       </div>
       <div class="card-pad">
         {{ storage_svg|safe }}
-        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:11.5px;margin-top:6px;gap:8px">
+        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;gap:8px">
           <span class="nowrap">{{ trend_start_label }}</span>
           <span class="nowrap">{{ trend_end_label }}</span>
         </div>
@@ -211,7 +211,7 @@
                 {% else %}
                   <span class="muted">{{ a.storage_delta }}</span>
                 {% endif %}
-                <div class="faint" style="font-size:11px;margin-top:2px" data-ts="{{ a.started_at }}">{{ a.started_at }}</div>
+                <div class="faint" style="font-size:12px;margin-top:2px" data-ts="{{ a.started_at }}">{{ a.started_at }}</div>
               </td>
             </tr>
             {% endfor %}

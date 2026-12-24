@@ -51,14 +51,14 @@
 {% endif %}
 
 <!-- Unified Client Sub-Tabs -->
-<div class="tabs" role="tablist" aria-label="Client sections">
-  <a href="/clients/{{ client.id }}?tab=overview" class="tab {% if active_tab == "overview" %}active{% endif %}">Overview</a>
-  <a href="/clients/{{ client.id }}?tab=backups" class="tab {% if active_tab == "backups" %}active{% endif %}">Backups &amp; Restore</a>
-  <a href="/clients/{{ client.id }}?tab=activities" class="tab {% if active_tab == "activities" %}active{% endif %}">Activities</a>
-  <a href="/clients/{{ client.id }}?tab=logs" class="tab {% if active_tab == "logs" %}active{% endif %}">Logs</a>
-  <a href="/clients/{{ client.id }}?tab=storage" class="tab {% if active_tab == "storage" %}active{% endif %}">Storage</a>
-  <a href="/clients/{{ client.id }}?tab=settings" class="tab {% if active_tab == "settings" %}active{% endif %}">Settings &amp; Overrides</a>
-</div>
+<nav class="tabs" aria-label="Client sections">
+  <a href="/clients/{{ client.id }}?tab=overview" class="tab {% if active_tab == "overview" %}active{% endif %}" {% if active_tab == "overview" %}aria-current="page"{% endif %}>Overview</a>
+  <a href="/clients/{{ client.id }}?tab=backups" class="tab {% if active_tab == "backups" %}active{% endif %}" {% if active_tab == "backups" %}aria-current="page"{% endif %}>Backups &amp; Restore</a>
+  <a href="/clients/{{ client.id }}?tab=activities" class="tab {% if active_tab == "activities" %}active{% endif %}" {% if active_tab == "activities" %}aria-current="page"{% endif %}>Activities</a>
+  <a href="/clients/{{ client.id }}?tab=logs" class="tab {% if active_tab == "logs" %}active{% endif %}" {% if active_tab == "logs" %}aria-current="page"{% endif %}>Logs</a>
+  <a href="/clients/{{ client.id }}?tab=storage" class="tab {% if active_tab == "storage" %}active{% endif %}" {% if active_tab == "storage" %}aria-current="page"{% endif %}>Storage</a>
+  <a href="/clients/{{ client.id }}?tab=settings" class="tab {% if active_tab == "settings" %}active{% endif %}" {% if active_tab == "settings" %}aria-current="page"{% endif %}>Settings &amp; Overrides</a>
+</nav>
 
 {% if active_tab == "overview" %}
   {% if let Some(job) = client_active_job %}
@@ -130,7 +130,7 @@
       </div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Time</th><th>Type</th><th style="text-align:right">Size</th><th></th></tr></thead>
+          <thead><tr><th>Time</th><th>Type</th><th style="text-align:right">Size</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {% for s in client_snapshots %}
             <tr>
@@ -281,13 +281,13 @@
         <div class="card-header"><h2 class="card-title">Backup History</h2></div>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>Backup Time</th><th>Type</th><th style="text-align:right">Size</th><th></th></tr></thead>
+            <thead><tr><th>Backup Time</th><th>Type</th><th style="text-align:right">Size</th><th><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {% for s in client_snapshots %}
               <tr {% if selected_backup_id == s.id %}class="row-selected"{% endif %}>
                 <td class="nowrap">
                   <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}{% if !current_encoded_path.is_empty() %}&amp;path={{ current_encoded_path }}{% endif %}" class="cell-link mono" data-ts="{{ s.backup_time }}">{{ s.backup_time }}</a>
-                  <div class="faint mono" style="font-size:11px">ID #{{ s.id }}{% if s.archived %} · Archived{% endif %}</div>
+                  <div class="faint mono" style="font-size:12px">ID #{{ s.id }}{% if s.archived %} · Archived{% endif %}</div>
                 </td>
                 <td>{% if s.incremental %}<span class="badge badge-neutral">Incr</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
                 <td class="mono nowrap" style="text-align:right">{{ s.size_human }}</td>

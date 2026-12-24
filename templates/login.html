@@ -14,18 +14,18 @@
       if (meta) meta.setAttribute("content", t === "light" ? "only light" : (t === "dark" ? "dark" : "light dark"));
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/vantage.css?v=6" />
-  <script src="/static/js/core.js?v=6" defer></script>
-  <script src="/static/js/app.js?v=6" defer></script>
+  <link rel="stylesheet" href="/static/css/vantage.css?v=7" />
+  <script src="/static/js/core.js?v=7" defer></script>
+  <script src="/static/js/app.js?v=7" defer></script>
 </head>
 <body style="display:grid;place-items:center;min-height:100vh;padding:20px">
   <div id="urdash-progress-bar" class="top-progress" role="progressbar" aria-label="Loading" aria-hidden="true"></div>
-  <div class="card card-pad" style="width:min(400px,100%);display:flex;flex-direction:column;gap:16px">
+  <main class="card card-pad" style="width:min(400px,100%);display:flex;flex-direction:column;gap:16px">
     <div style="display:flex;align-items:center;gap:10px">
       <div class="brand-mark" aria-hidden="true">Ur</div>
       <div>
-        <div class="brand-name" style="font-size:16px">UrDash</div>
-        <div class="brand-sub mono">{{ server_url }}</div>
+        <h1 class="brand-name" style="margin:0;font-size:17px">UrDash</h1>
+        <div class="brand-sub">{{ server_url }}</div>
       </div>
     </div>
 
@@ -44,7 +44,7 @@
       </div>
       <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px" data-loading-text="Signing in…">Sign in to UrBackup</button>
     </form>
-  </div>
+  </main>
   <div id="urdash-toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

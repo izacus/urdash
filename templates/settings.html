@@ -24,11 +24,11 @@
 {% endif %}
 
 <!-- Scalable 3-Tab Scope Navigation -->
-<div class="tabs" role="tablist" aria-label="Settings scope">
-  <a href="/settings" class="tab {% if active_scope == "server" %}active{% endif %}">Server</a>
-  <a href="/settings?scope=group" class="tab {% if active_scope == "group" %}active{% endif %}">Groups ({{ groups.len() }})</a>
-  <a href="/settings?scope=client" class="tab {% if active_scope == "client" %}active{% endif %}">Clients ({{ all_clients.len() }})</a>
-</div>
+<nav class="tabs" aria-label="Settings scope">
+  <a href="/settings" class="tab {% if active_scope == "server" %}active{% endif %}" {% if active_scope == "server" %}aria-current="page"{% endif %}>Server</a>
+  <a href="/settings?scope=group" class="tab {% if active_scope == "group" %}active{% endif %}" {% if active_scope == "group" %}aria-current="page"{% endif %}>Groups ({{ groups.len() }})</a>
+  <a href="/settings?scope=client" class="tab {% if active_scope == "client" %}active{% endif %}" {% if active_scope == "client" %}aria-current="page"{% endif %}>Clients ({{ all_clients.len() }})</a>
+</nav>
 
 {% if active_scope == "server" %}
   <form id="settings-form" method="post" action="/settings" style="min-width:0">
@@ -48,18 +48,19 @@
             <label for="set-{{ f.key }}" style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span>{{ f.label }}</span>
             </label>
-            <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+            <div id="help-{{ f.key }}" class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
           </div>
           <div>
             {% if f.kind == "list" %}
-              <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea">{{ f.value }}</textarea>
+              <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}">{{ f.value }}</textarea>
             {% else if f.kind == "bool" %}
               <input type="hidden" name="{{ f.key }}" value="false" />
-              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-                <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} /> Enabled
-              </label>
+              <span style="display:inline-flex;align-items:center;gap:8px">
+                <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} />
+                <span>Enabled</span>
+              </span>
             {% else %}
-              <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" />
+              <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" aria-describedby="help-{{ f.key }}" value="{{ f.value }}" />
             {% endif %}
           </div>
         </div>
@@ -90,7 +91,7 @@
         <a href="/settings?scope=group&amp;target={{ g.encoded_name() }}" class="scope-list-item {% if scope_name == g.name %}active{% endif %}">
           <div style="min-width:0">
             <div style="font-weight:600">{{ g.name }}</div>
-            <div class="faint" style="font-size:11.5px">{{ g.members.len() }} clients</div>
+            <div class="faint" style="font-size:12px">{{ g.members.len() }} clients</div>
           </div>
           <span class="badge badge-neutral mono">{{ g.overrides_count }}</span>
         </a>
@@ -100,7 +101,7 @@
     {% else %}
       <div class="card-header">
         <h2 class="card-title">Clients</h2>
-        <span class="mono faint" style="font-size:11.5px">* = override</span>
+        <span class="mono faint" style="font-size:12px">* = override</span>
       </div>
       <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
         <input type="search" class="input" style="width:100%" placeholder="Filter clients…" data-filter-list="scope-picker-list" aria-label="Filter clients" />
@@ -110,7 +111,7 @@
         <a href="/settings?scope=client&amp;target={{ c.id }}" class="scope-list-item {% if scope_name == c.name %}active{% endif %}">
           <div style="min-width:0">
             <div style="font-weight:600">{{ c.name }}{% if c.has_overrides %}*{% endif %}</div>
-            <div class="faint" style="font-size:11.5px">{{ c.group }}</div>
+            <div class="faint" style="font-size:12px">{{ c.group }}</div>
           </div>
           {% if c.has_overrides %}
             <span class="badge badge-warn">Override</span>
@@ -183,7 +184,7 @@
                 <span>{{ f.label }}</span>
                 <span data-override-badge class="badge {% if f.is_overridden %}badge-warn{% else if f.source == "group" %}badge-info{% else %}badge-neutral{% endif %}">{{ f.source_label }}</span>
               </label>
-              <div class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
+              <div id="help-{{ f.key }}" class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
               <div style="margin-top:8px">
                 <button
                   type="button"
@@ -195,13 +196,14 @@
             </div>
             <div>
               {% if f.kind == "list" %}
-                <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
+                <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
               {% else if f.kind == "bool" %}
-                <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
-                  <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} /> Enabled
-                </label>
+                <span style="display:inline-flex;align-items:center;gap:8px">
+                  <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} />
+                  <span>Enabled</span>
+                </span>
               {% else %}
-                <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
+                <input id="set-{{ f.key }}" name="{{ f.key }}" class="input mono" style="width:100%" aria-describedby="help-{{ f.key }}" value="{{ f.value }}" {% if !f.is_overridden %}disabled{% endif %} />
               {% endif %}
             </div>
           </div>

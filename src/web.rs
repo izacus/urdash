@@ -513,15 +513,16 @@ fn render_storage_svg(points: &[StoragePoint], height: f64, grad_id: &str) -> St
     let bot_y = height - pad_y;
 
     format!(
-        r#"<svg viewBox="0 0 {width} {height}" role="img" aria-label="Storage usage trend chart" style="width:100%;height:auto;display:block">
+        r#"<svg viewBox="0 0 {width} {height}" role="img" aria-label="Storage usage trend from {min_v:.0} GB to {max_v:.0} GB" style="width:100%;height:auto;display:block">
+  <title>Storage usage trend from {min_v:.0} GB to {max_v:.0} GB</title>
   <defs>
     <linearGradient id="{grad_id}" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
       <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01"/>
     </linearGradient>
   </defs>
-  <text x="2" y="{top_txt:.1}" fill="var(--text-faint)" font-size="10" font-family="var(--font-mono)">{max_v:.0}G</text>
-  <text x="2" y="{bot_txt:.1}" fill="var(--text-faint)" font-size="10" font-family="var(--font-mono)">{min_v:.0}G</text>
+  <text x="2" y="{top_txt:.1}" fill="var(--text-muted)" font-size="11.5" font-weight="600" font-family="var(--font-mono)">{max_v:.0}G</text>
+  <text x="2" y="{bot_txt:.1}" fill="var(--text-muted)" font-size="11.5" font-weight="600" font-family="var(--font-mono)">{min_v:.0}G</text>
   <line x1="{pad_left}" y1="{pad_y}" x2="{x2}" y2="{pad_y}" stroke="var(--border)" stroke-dasharray="3 3"/>
   <line x1="{pad_left}" y1="{mid_y:.1}" x2="{x2}" y2="{mid_y:.1}" stroke="var(--border)" stroke-dasharray="3 3"/>
   <line x1="{pad_left}" y1="{bot_y:.1}" x2="{x2}" y2="{bot_y:.1}" stroke="var(--border)"/>
