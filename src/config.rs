@@ -4,6 +4,80 @@
 use crate::logging::LogLevel;
 use crate::session::DEFAULT_IDLE_TTL_SECS;
 use crate::web::parse_env_bool;
+use std::net::IpAddr;
+
+/// An IPv4 or IPv6 address/CIDR range used to restrict access to trusted reverse proxies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpNet {
+    addr: IpAddr,
+    prefix_len: u8,
+}
+
+impl IpNet {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let s = raw.trim();
+        let (ip_str, prefix_opt) = match s.split_once('/') {
+            Some((a, p)) => (a.trim(), Some(p.trim())),
+            None => (s, None),
+        };
+        let addr: IpAddr = ip_str
+            .parse()
+            .map_err(|_| format!("Invalid IP address in trusted proxy list: '{s}'"))?;
+        let max_bits = match addr {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        let prefix_len = match prefix_opt {
+            Some(p) => {
+                let n: u8 = p
+                    .parse()
+                    .map_err(|_| format!("Invalid CIDR prefix in '{s}'"))?;
+                if n > max_bits {
+                    return Err(format!("CIDR prefix /{n} exceeds /{max_bits} in '{s}'"));
+                }
+                n
+            }
+            None => max_bits,
+        };
+        Ok(Self { addr, prefix_len })
+    }
+
+    pub fn contains(&self, peer: IpAddr) -> bool {
+        // Normalize IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 on dual-stack sockets) to IPv4
+        let peer = match peer {
+            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => IpAddr::V4(v4),
+                None => IpAddr::V6(v6),
+            },
+            v4 => v4,
+        };
+        match (self.addr, peer) {
+            (IpAddr::V4(net), IpAddr::V4(ip)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u32::MAX << (32 - self.prefix_len);
+                (u32::from(net) & mask) == (u32::from(ip) & mask)
+            }
+            (IpAddr::V6(net), IpAddr::V6(ip)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u128::MAX << (128 - self.prefix_len);
+                (u128::from(net) & mask) == (u128::from(ip) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn parse_trusted_proxies(raw: &str) -> Result<Vec<IpNet>, String> {
+    let mut out = Vec::new();
+    for item in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        out.push(IpNet::parse(item)?);
+    }
+    Ok(out)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -15,6 +89,7 @@ pub struct Config {
     pub urbackup_url: Option<String>,
     pub insecure_tls: bool,
     pub log_level: LogLevel,
+    pub trusted_proxies: Vec<IpNet>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +114,7 @@ OPTIONS (CLI flags override environment variables; omit a bind to disable that p
     -u, --urbackup-url <URL>       Upstream UrBackup Server URL (omit for mock mode) [env: URBACKUP_URL]
         --insecure-tls[=BOOL]      Skip TLS verification for upstream UrBackup server [env: URBACKUP_INSECURE_TLS]
     -l, --log-level <LEVEL>        Log verbosity: off|error|warn|info|debug|trace [env: URDASH_LOG] [default: info]
+        --trusted-proxies <CIDRS>  Comma-separated proxy IPs/CIDRs; when set, reject all other peers [env: URDASH_TRUSTED_PROXIES]
     -h, --help                     Print this help message and exit
     -V, --version                  Print version and exit
 ";
@@ -96,6 +172,10 @@ impl Config {
                 .as_deref()
                 .and_then(LogLevel::parse)
                 .unwrap_or(LogLevel::Info),
+            trusted_proxies: match env("URDASH_TRUSTED_PROXIES") {
+                Some(raw) if !raw.trim().is_empty() => parse_trusted_proxies(&raw)?,
+                _ => Vec::new(),
+            },
         };
 
         let mut i = 0;
@@ -177,6 +257,10 @@ impl Config {
                     cfg.log_level = LogLevel::parse(&raw).ok_or_else(|| {
                         format!("Invalid log level for {flag}: {raw} (expected off|error|warn|info|debug|trace)")
                     })?;
+                }
+                "--trusted-proxies" => {
+                    let raw = next_value(flag)?;
+                    cfg.trusted_proxies = parse_trusted_proxies(&raw)?;
                 }
                 other => {
                     return Err(format!("Unknown argument: {other}\nRun with --help for usage."));

@@ -2,6 +2,7 @@
 use crate::api::{
     self, BackupTriggerKind, RestoreTarget, SettingsScope, UrBackupApi,
 };
+use crate::config::IpNet;
 use crate::mock::{encode_uri_component, sanitize_path, MockStore};
 use crate::models::*;
 use crate::session::{
@@ -10,7 +11,7 @@ use crate::session::{
 };
 use askama::Template;
 use axum::{
-    extract::{Form, Path, Query, Request, State},
+    extract::{ConnectInfo, Form, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
@@ -20,6 +21,7 @@ use axum::{
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,6 +30,7 @@ pub struct AppState {
     api: Option<Arc<dyn UrBackupApi>>,
     sessions: Arc<SessionStore>,
     server_tls: bool,
+    trusted_proxies: Vec<IpNet>,
 }
 
 impl AppState {
@@ -37,6 +40,7 @@ impl AppState {
             api: None,
             sessions: Arc::new(SessionStore::new()),
             server_tls: false,
+            trusted_proxies: Vec::new(),
         }
     }
 
@@ -62,7 +66,13 @@ impl AppState {
             api,
             sessions,
             server_tls,
+            trusted_proxies: Vec::new(),
         }
+    }
+
+    pub fn with_trusted_proxies(mut self, proxies: Vec<IpNet>) -> Self {
+        self.trusted_proxies = proxies;
+        self
     }
 }
 
@@ -84,7 +94,30 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
     }
 }
 
-async fn security_headers(req: Request, next: Next) -> Response {
+async fn security_headers(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    // When trusted proxies are configured, reject any connection whose TCP peer IP is not allowlisted
+    if !state.trusted_proxies.is_empty() {
+        let peer_ip = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0.ip());
+        let allowed = peer_ip
+            .map(|ip| state.trusted_proxies.iter().any(|net| net.contains(ip)))
+            .unwrap_or(false);
+        if !allowed {
+            crate::log_warn!(
+                "proxy",
+                "Rejected connection from untrusted peer {:?} (not in URDASH_TRUSTED_PROXIES)",
+                peer_ip
+            );
+            return (StatusCode::FORBIDDEN, "Untrusted proxy peer rejected").into_response();
+        }
+    }
+
     // Reject cross-site state-changing requests (CSRF defense-in-depth alongside SameSite=Lax)
     if req.method() == Method::POST
         && req
@@ -2468,7 +2501,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/settings/groups/delete", post(settings_group_delete_post))
         .route("/static/{*path}", get(static_handler))
         .fallback(not_found)
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers,
+        ))
         .with_state(state)
 }
 

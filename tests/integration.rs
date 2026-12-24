@@ -1277,3 +1277,71 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(Config::parse(&["--urbackup-url".into(), "ftp://bad.host".into()], |_| None).is_err());
         assert!(Config::parse(&["--session-idle-secs".into(), "18446744073709551615".into()], |_| None).is_err());
     }
+
+    #[tokio::test]
+    async fn trusted_proxies_enforces_cidr_allowlist_and_ipv4_mapped_ipv6() {
+        use axum::extract::ConnectInfo;
+        use std::net::{IpAddr, SocketAddr};
+        use urdash::config::{parse_trusted_proxies, Config, IpNet, ParseOutcome};
+
+        // 1. CIDR & IPv4-mapped IPv6 matching
+        let net_v4 = IpNet::parse("172.16.0.0/12").unwrap();
+        assert!(net_v4.contains("172.17.0.2".parse::<IpAddr>().unwrap()));
+        assert!(net_v4.contains("::ffff:172.17.0.2".parse::<IpAddr>().unwrap()));
+        assert!(!net_v4.contains("192.168.1.5".parse::<IpAddr>().unwrap()));
+
+        let net_v6 = IpNet::parse("fd00::/8").unwrap();
+        assert!(net_v6.contains("fd12:3456::1".parse::<IpAddr>().unwrap()));
+        assert!(!net_v6.contains("2001:db8::1".parse::<IpAddr>().unwrap()));
+
+        assert!(IpNet::parse("not-an-ip").is_err());
+        assert!(IpNet::parse("127.0.0.1/33").is_err());
+        assert!(IpNet::parse("::1/129").is_err());
+
+        // 2. CLI & env parsing
+        let ParseOutcome::Config(cfg) = Config::parse(
+            &["--trusted-proxies".into(), "127.0.0.1, 10.0.0.0/8".into()],
+            |_| None,
+        )
+        .unwrap() else {
+            panic!("expected Config");
+        };
+        assert_eq!(cfg.trusted_proxies.len(), 2);
+        assert!(Config::parse(&["--trusted-proxies".into(), "bad/cidr".into()], |_| None).is_err());
+
+        // 3. HTTP middleware rejects untrusted peers with 403 and allows trusted proxy peers
+        let proxies = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8").unwrap();
+        let app = build_app(Arc::new(AppState::mock_only().with_trusted_proxies(proxies)));
+
+        // Trusted peer -> 200 OK
+        let mut req_ok = Request::builder().uri("/").body(Body::empty()).unwrap();
+        req_ok.extensions_mut().insert(ConnectInfo(
+            "10.0.5.12:43210".parse::<SocketAddr>().unwrap(),
+        ));
+        let r_ok = app.clone().oneshot(req_ok).await.unwrap();
+        assert_eq!(r_ok.status(), StatusCode::OK);
+
+        // Dual-stack IPv4-mapped IPv6 loopback -> 200 OK
+        let mut req_v6 = Request::builder().uri("/").body(Body::empty()).unwrap();
+        req_v6.extensions_mut().insert(ConnectInfo(
+            "[::ffff:127.0.0.1]:43210".parse::<SocketAddr>().unwrap(),
+        ));
+        let r_v6 = app.clone().oneshot(req_v6).await.unwrap();
+        assert_eq!(r_v6.status(), StatusCode::OK);
+
+        // Untrusted peer -> 403 Forbidden
+        let mut req_bad = Request::builder().uri("/").body(Body::empty()).unwrap();
+        req_bad.extensions_mut().insert(ConnectInfo(
+            "203.0.113.9:43210".parse::<SocketAddr>().unwrap(),
+        ));
+        let r_bad = app.clone().oneshot(req_bad).await.unwrap();
+        assert_eq!(r_bad.status(), StatusCode::FORBIDDEN);
+
+        // Missing ConnectInfo when trusted_proxies is enabled -> 403 Forbidden (fail-closed)
+        let r_missing = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r_missing.status(), StatusCode::FORBIDDEN);
+    }

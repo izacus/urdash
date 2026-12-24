@@ -55,7 +55,7 @@ pub async fn serve_https(
     acceptor: TlsAcceptor,
 ) -> Result<(), String> {
     loop {
-        let (tcp_stream, _) = match listener.accept().await {
+        let (tcp_stream, peer_addr) = match listener.accept().await {
             Ok(pair) => pair,
             Err(err) => {
                 crate::log_warn!("tls", "Transient TCP accept error: {err}");
@@ -64,7 +64,9 @@ pub async fn serve_https(
             }
         };
         let acceptor = acceptor.clone();
-        let router = app.clone();
+        let router = app
+            .clone()
+            .layer(axum::Extension(axum::extract::ConnectInfo(peer_addr)));
 
         tokio::spawn(async move {
             let handshake = tokio::time::timeout(

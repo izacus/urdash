@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion};
@@ -61,6 +62,13 @@ async fn main() {
     let shared_sessions = Arc::new(SessionStore::with_idle_ttl(Duration::from_secs(
         cfg.session_idle_secs,
     )));
+    if !cfg.trusted_proxies.is_empty() {
+        log_info!(
+            "startup",
+            "Trusted proxy allowlist enabled ({} rule(s)); direct connections from other peers will be rejected with 403",
+            cfg.trusted_proxies.len()
+        );
+    }
 
     match (cfg.effective_http_bind(), cfg.effective_https_bind()) {
         (Some(http_bind), Some(https_bind)) => {
@@ -68,16 +76,14 @@ async fn main() {
             let https_listener = bind_or_exit("HTTPS", https_bind).await;
             let acceptor = build_acceptor_or_exit(&cfg.tls_hosts);
 
-            let http_app = build_app(Arc::new(AppState::configure_with_sessions(
-                live_api.clone(),
-                shared_sessions.clone(),
-                false,
-            )));
-            let https_app = build_app(Arc::new(AppState::configure_with_sessions(
-                live_api,
-                shared_sessions,
-                true,
-            )));
+            let http_app = build_app(Arc::new(
+                AppState::configure_with_sessions(live_api.clone(), shared_sessions.clone(), false)
+                    .with_trusted_proxies(cfg.trusted_proxies.clone()),
+            ));
+            let https_app = build_app(Arc::new(
+                AppState::configure_with_sessions(live_api, shared_sessions, true)
+                    .with_trusted_proxies(cfg.trusted_proxies.clone()),
+            ));
 
             println!(
                 "UrDash listening on http://{http_bind} AND https://{https_bind} (self-signed TLS, session idle TTL {}s)",
@@ -85,7 +91,12 @@ async fn main() {
             );
 
             let http_task = async move {
-                if let Err(err) = axum::serve(http_listener, http_app).await {
+                if let Err(err) = axum::serve(
+                    http_listener,
+                    http_app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .await
+                {
                     eprintln!("HTTP server error: {err}");
                 }
             };
@@ -98,16 +109,20 @@ async fn main() {
         }
         (Some(http_bind), None) => {
             let http_listener = bind_or_exit("HTTP", http_bind).await;
-            let http_app = build_app(Arc::new(AppState::configure(
-                live_api,
-                cfg.session_idle_secs,
-                false,
-            )));
+            let http_app = build_app(Arc::new(
+                AppState::configure_with_sessions(live_api, shared_sessions, false)
+                    .with_trusted_proxies(cfg.trusted_proxies.clone()),
+            ));
             println!(
                 "UrDash listening on http://{http_bind} (HTTPS not configured, session idle TTL {}s)",
                 cfg.session_idle_secs
             );
-            if let Err(err) = axum::serve(http_listener, http_app).await {
+            if let Err(err) = axum::serve(
+                http_listener,
+                http_app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            {
                 eprintln!("HTTP server error: {err}");
                 std::process::exit(1);
             }
@@ -115,11 +130,10 @@ async fn main() {
         (None, Some(https_bind)) => {
             let https_listener = bind_or_exit("HTTPS", https_bind).await;
             let acceptor = build_acceptor_or_exit(&cfg.tls_hosts);
-            let https_app = build_app(Arc::new(AppState::configure(
-                live_api,
-                cfg.session_idle_secs,
-                true,
-            )));
+            let https_app = build_app(Arc::new(
+                AppState::configure_with_sessions(live_api, shared_sessions, true)
+                    .with_trusted_proxies(cfg.trusted_proxies.clone()),
+            ));
             println!(
                 "UrDash listening on https://{https_bind} (self-signed TLS, HTTP not configured, session idle TTL {}s)",
                 cfg.session_idle_secs
