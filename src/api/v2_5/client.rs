@@ -27,6 +27,9 @@ impl UrBackupV25Client {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         let http = reqwest::Client::builder()
             .user_agent("UrDash/0.1 (UrBackup 2.5.x client)")
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
             .danger_accept_invalid_certs(options.insecure_tls)
             .build()
             .expect("Failed to construct reqwest HTTP client");
@@ -181,7 +184,24 @@ impl UrBackupApi for UrBackupV25Client {
             return Err(ApiError::AuthFailed("Server did not return a session salt".into()));
         }
 
-        let pw_hash = compute_login_hash(password, &salt.salt, &salt.rnd, salt.pbkdf2_rounds);
+        const MAX_PBKDF2_ROUNDS: u32 = 1_000_000;
+        if let Some(rounds) = salt.pbkdf2_rounds {
+            if rounds > MAX_PBKDF2_ROUNDS {
+                return Err(ApiError::ServerError(format!(
+                    "Refusing excessive pbkdf2_rounds ({rounds} > {MAX_PBKDF2_ROUNDS})"
+                )));
+            }
+        }
+
+        let pw_owned = password.to_string();
+        let salt_str = salt.salt.clone();
+        let rnd_str = salt.rnd.clone();
+        let rounds = salt.pbkdf2_rounds;
+        let pw_hash = tokio::task::spawn_blocking(move || {
+            compute_login_hash(&pw_owned, &salt_str, &rnd_str, rounds)
+        })
+        .await
+        .map_err(|e| ApiError::ServerError(format!("Login hash worker failed: {e}")))?;
         let mut login_req = Map::new();
         login_req.insert("username".into(), json!(username));
         login_req.insert("password".into(), json!(pw_hash));
@@ -192,7 +212,7 @@ impl UrBackupApi for UrBackupV25Client {
         }
 
         Ok(AuthSession {
-            ses: login.ses.unwrap_or(salt.ses),
+            ses: login.ses.filter(|s| !s.is_empty()).unwrap_or(salt.ses),
             username: username.to_string(),
         })
     }
@@ -419,21 +439,22 @@ impl UrBackupApi for UrBackupV25Client {
         backup_id: u64,
         path: &str,
     ) -> Result<Vec<FileEntry>, ApiError> {
+        let clean_path = sanitize_path(path);
         let mut req = Map::new();
         req.insert("sa".into(), json!("files"));
         req.insert("clientid".into(), json!(client_id));
         req.insert("backupid".into(), json!(backup_id));
-        req.insert("path".into(), json!(path));
+        req.insert("path".into(), json!(clean_path));
         let raw: BackupsResponse = self.rpc_post("backups", Some(ses), req).await?;
 
         Ok(raw
             .files
             .into_iter()
             .map(|f| {
-                let full_path = if path.is_empty() {
+                let full_path = if clean_path.is_empty() {
                     f.name.clone()
                 } else {
-                    format!("{path}/{}", f.name)
+                    format!("{clean_path}/{}", f.name)
                 };
                 FileEntry {
                     name: f.name,
@@ -593,6 +614,13 @@ impl UrBackupApi for UrBackupV25Client {
             }
         }
         for (k, v) in updates {
+            // Never allow caller-supplied form fields to overwrite reserved UrBackup RPC control keys
+            if matches!(
+                k.as_str(),
+                "a" | "sa" | "ses" | "t_clientid" | "t_groupname" | "t_group"
+            ) {
+                continue;
+            }
             let normalized = if k == "exclude_files" || k == "include_files" {
                 join_semicolon_patterns(v)
             } else {
@@ -705,12 +733,13 @@ impl UrBackupApi for UrBackupV25Client {
         as_zip: bool,
     ) -> Result<(String, Vec<u8>), ApiError> {
         let url = self.build_download_url(ses, target, as_zip);
+        let redact = |msg: String| msg.replace(ses, "[REDACTED]");
         let resp = self
             .http
             .get(&url)
             .send()
             .await
-            .map_err(|e| ApiError::Http(e.to_string()))?;
+            .map_err(|e| ApiError::Http(redact(e.to_string())))?;
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(ApiError::SessionExpired);
@@ -727,7 +756,15 @@ impl UrBackupApi for UrBackupV25Client {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| ApiError::Http(e.to_string()))?;
+            .map_err(|e| ApiError::Http(redact(e.to_string())))?;
+        // UrBackup may return HTTP 200 with JSON {"error": 1} when the session expired
+        if ct.to_ascii_lowercase().contains("application/json")
+            || (bytes.len() <= 512 && bytes.first() == Some(&b'{'))
+        {
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                parse_rpc_response::<Value>(text)?;
+            }
+        }
         Ok((ct, bytes.to_vec()))
     }
 

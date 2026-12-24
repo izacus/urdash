@@ -126,3 +126,151 @@ async fn logs_requests_all_levels_and_formats_european_timestamps() {
     let call = recorded.iter().find(|(a, _)| a == "logs").unwrap();
     assert_eq!(call.1.get("ll").map(|s| s.as_str()), Some("0"));
 }
+
+#[tokio::test]
+async fn adversarial_rpc_edge_cases_injection_download_errors_login_and_dos() {
+    use axum::{
+        extract::Query,
+        http::{header, StatusCode},
+        response::IntoResponse,
+        routing::post,
+        Form, Json, Router,
+    };
+    use serde_json::json;
+    use urdash::api::v2_5::dto::{parse_rpc_response, StatusResponse};
+    use urdash::api::AuthSession;
+
+    // 1. AuthSession Debug must redact ses token
+    let dbg_str = format!(
+        "{:?}",
+        AuthSession {
+            ses: "SUPER_SECRET_SES".into(),
+            username: "admin".into(),
+        }
+    );
+    assert!(!dbg_str.contains("SUPER_SECRET_SES"));
+
+    // 2. parse_rpc_response handles error: 0, error: true, stringified "1" / "2"
+    assert!(parse_rpc_response::<StatusResponse>(r#"{"error":0,"status":[]}"#).is_ok());
+    assert!(matches!(
+        parse_rpc_response::<StatusResponse>(r#"{"error":true}"#),
+        Err(ApiError::ServerError(_))
+    ));
+    assert_eq!(
+        parse_rpc_response::<StatusResponse>(r#"{"error":"1"}"#).unwrap_err(),
+        ApiError::SessionExpired
+    );
+    assert!(matches!(
+        parse_rpc_response::<StatusResponse>(r#"{"error":"2"}"#),
+        Err(ApiError::AuthFailed(_))
+    ));
+
+    // 3. save_settings must NOT let updates overwrite reserved control params (sa, t_clientid, ses)
+    let fake = FakeUrBackup::spawn("hunter2").await;
+    let client = UrBackupV25Client::new(&fake.base_url);
+    let mut hostile_updates = HashMap::new();
+    hostile_updates.insert("sa".into(), "groupremove".into());
+    hostile_updates.insert("t_clientid".into(), "999".into());
+    hostile_updates.insert("ses".into(), "hijacked".into());
+    hostile_updates.insert("max_sim_backups".into(), "3".into());
+    client
+        .save_settings("live_ses_ok", &SettingsScope::Client(1), &hostile_updates)
+        .await
+        .unwrap();
+    {
+        let calls = fake.calls.lock().unwrap();
+        let (_, body) = calls.iter().find(|(a, _)| a == "settings").unwrap();
+        assert_eq!(body.get("sa").map(|s| s.as_str()), Some("clientsettings_save"));
+        assert_eq!(body.get("t_clientid").map(|s| s.as_str()), Some("1"));
+        assert_eq!(body.get("ses").map(|s| s.as_str()), Some("live_ses_ok"));
+        assert_eq!(body.get("max_sim_backups").map(|s| s.as_str()), Some("3"));
+    }
+
+    // 4. Special adversarial upstream server for:
+    //    - download returning HTTP 200 JSON {"error":1}
+    //    - login returning {"success":1,"ses":""} (must fall back to salt.ses)
+    //    - salt returning huge pbkdf2_rounds (CPU DoS protection)
+    //    - POST redirect (must NOT follow redirects)
+    let adv_app = Router::new()
+        .route(
+            "/x",
+            post(|Query(q): Query<HashMap<String, String>>, Form(body): Form<HashMap<String, String>>| async move {
+                let action = q.get("a").map(|s| s.as_str()).unwrap_or("");
+                let user = body.get("username").map(|s| s.as_str()).unwrap_or("");
+                match (action, user) {
+                    ("salt", "dos_user") => Json(json!({
+                        "ses": "dos_ses", "salt": "s", "rnd": "r", "pbkdf2_rounds": 4_000_000_000u32
+                    })).into_response(),
+                    ("salt", "redir_user") => (
+                        StatusCode::FOUND,
+                        [(header::LOCATION, "http://127.0.0.1:9/steal")],
+                        "",
+                    ).into_response(),
+                    ("salt", "empty_ses_user") => Json(json!({
+                        "ses": "salt_ses_keep_me", "salt": "s", "rnd": "r", "pbkdf2_rounds": 0
+                    })).into_response(),
+                    ("login", "empty_ses_user") => Json(json!({
+                        "success": true, "ses": ""
+                    })).into_response(),
+                    _ => Json(json!({"ok": true})).into_response(),
+                }
+            })
+            .get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "application/json")],
+                    r#"{"error":1}"#,
+                )
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, adv_app).await;
+    });
+    let adv_client = UrBackupV25Client::new(format!("http://{addr}"));
+
+    // 4a. download_file detects HTTP 200 JSON {"error":1} as SessionExpired
+    let dl_err = adv_client
+        .download_file(
+            "expired_tok",
+            &RestoreTarget {
+                client_id: 1,
+                backup_id: 41,
+                path: "docs".into(),
+                is_dir: true,
+            },
+            true,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(dl_err, ApiError::SessionExpired);
+
+    // 4b. login with {"success":true,"ses":""} keeps salt.ses instead of storing ""
+    let auth = adv_client.login("empty_ses_user", "pw").await.unwrap();
+    assert_eq!(auth.ses, "salt_ses_keep_me");
+
+    // 4c. Excessive pbkdf2_rounds rejected immediately (no CPU DoS)
+    let dos_err = adv_client.login("dos_user", "pw").await.unwrap_err();
+    assert!(matches!(dos_err, ApiError::ServerError(_)));
+
+    // 4d. Redirect on POST /x?a=salt is NOT followed
+    let redir_err = adv_client.login("redir_user", "pw").await.unwrap_err();
+    assert!(matches!(redir_err, ApiError::Http(_)));
+
+    // 4e. Transport error on download_file does NOT leak ses token in error string
+    let closed_client = UrBackupV25Client::new("http://127.0.0.1:1");
+    let net_err = closed_client
+        .download_file(
+            "DO_NOT_LEAK_THIS_SES",
+            &RestoreTarget {
+                client_id: 1,
+                backup_id: 41,
+                path: "a".into(),
+                is_dir: false,
+            },
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(!net_err.to_string().contains("DO_NOT_LEAK_THIS_SES"));
+}

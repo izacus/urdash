@@ -48,10 +48,19 @@ impl fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthSession {
     pub ses: String,
     pub username: String,
+}
+
+impl fmt::Debug for AuthSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthSession")
+            .field("username", &self.username)
+            .field("ses", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]

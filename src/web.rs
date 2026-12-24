@@ -488,7 +488,14 @@ fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
 
 fn safe_return_path(raw: Option<&str>, fallback: &str) -> String {
     match raw {
-        Some(s) if s.starts_with('/') && !s.starts_with("//") && !s.contains('\\') && !s.chars().any(|c| c.is_control()) => {
+        // Require visible ASCII (0x21..=0x7E) so axum::Redirect::to(HeaderValue::try_from) can never panic
+        Some(s)
+            if s.starts_with('/')
+                && !s.starts_with("//")
+                && !s.contains('\\')
+                && s.len() <= 512
+                && s.bytes().all(|b| (0x21..=0x7E).contains(&b)) =>
+        {
             s.to_string()
         }
         _ => fallback.to_string(),
@@ -496,8 +503,77 @@ fn safe_return_path(raw: Option<&str>, fallback: &str) -> String {
 }
 
 fn append_query_param(base: &str, key: &str, value: &str) -> String {
-    let sep = if base.contains('?') { '&' } else { '?' };
-    format!("{base}{sep}{key}={}", encode_uri_component(value))
+    let (without_frag, frag) = match base.split_once('#') {
+        Some((before, f)) => (before, Some(f)),
+        None => (base, None),
+    };
+    let (path, existing_qs) = match without_frag.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (without_frag, None),
+    };
+    let mut pairs: Vec<String> = existing_qs
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .filter(|p| p.split('=').next().unwrap_or("") != key)
+        .map(String::from)
+        .collect();
+    pairs.push(format!("{key}={}", encode_uri_component(value)));
+    let mut out = format!("{path}?{}", pairs.join("&"));
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+fn percent_decode_form(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn validate_short_label(raw: &str, max_len: usize) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > max_len
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 fn notice_text(code: Option<&str>) -> String {
@@ -591,7 +667,11 @@ fn parse_quota_bytes(raw: &str) -> Option<u64> {
         "P" | "PB" | "PIB" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
         _ => return None,
     };
-    Some((num * mult) as u64)
+    let bytes_f = num * mult;
+    if !bytes_f.is_finite() || bytes_f <= 0.0 || bytes_f >= (i64::MAX as f64) {
+        return None;
+    }
+    Some(bytes_f as u64)
 }
 
 fn format_quota_label(raw: &str) -> String {
@@ -948,8 +1028,8 @@ async fn clients_bulk_backup_post(
 
     for pair in body.split('&') {
         let mut parts = pair.splitn(2, '=');
-        let k = parts.next().unwrap_or("");
-        let v = parts.next().unwrap_or("");
+        let k = percent_decode_form(parts.next().unwrap_or(""));
+        let v = percent_decode_form(parts.next().unwrap_or(""));
         if k == "client_ids" {
             if let Ok(cid) = v.parse::<u64>() {
                 if !client_ids.contains(&cid) {
@@ -957,7 +1037,7 @@ async fn clients_bulk_backup_post(
                 }
             }
         } else if k == "backup_type" {
-            backup_type = v.to_string();
+            backup_type = v;
         }
     }
 
@@ -1146,10 +1226,9 @@ async fn add_client_post(
     headers: HeaderMap,
     Form(form): Form<AddClientForm>,
 ) -> Response {
-    let name = form.name.trim();
-    if name.is_empty() {
-        return (StatusCode::BAD_REQUEST, "Client name is required").into_response();
-    }
+    let Some(name) = validate_short_label(&form.name, 128) else {
+        return (StatusCode::BAD_REQUEST, "Invalid client name").into_response();
+    };
     let Some(api) = &state.api else {
         return Redirect::to("/clients/add?notice=add_mock").into_response();
     };
@@ -1160,7 +1239,7 @@ async fn add_client_post(
         return Redirect::to("/clients/add?notice=auth").into_response();
     };
     let secure = is_request_https(&headers, state.server_tls);
-    match api.add_client(&session.ses, name).await {
+    match api.add_client(&session.ses, &name).await {
         Ok(()) => Redirect::to("/clients/add?notice=add_ok").into_response(),
         Err(api::ApiError::SessionExpired) => {
             state.sessions.remove(&cookie_id);
@@ -1178,10 +1257,9 @@ async fn add_extra_client_post(
     headers: HeaderMap,
     Form(form): Form<AddExtraClientForm>,
 ) -> Response {
-    let host = form.hostname.trim();
-    if host.is_empty() {
-        return (StatusCode::BAD_REQUEST, "Hostname or IP is required").into_response();
-    }
+    let Some(host) = validate_short_label(&form.hostname, 253) else {
+        return (StatusCode::BAD_REQUEST, "Invalid hostname or IP").into_response();
+    };
     let Some(api) = &state.api else {
         return Redirect::to("/clients/add?notice=extra_mock").into_response();
     };
@@ -1192,7 +1270,7 @@ async fn add_extra_client_post(
         return Redirect::to("/clients/add?notice=auth").into_response();
     };
     let secure = is_request_https(&headers, state.server_tls);
-    match api.add_extra_client(&session.ses, host).await {
+    match api.add_extra_client(&session.ses, &host).await {
         Ok(()) => Redirect::to("/clients/add?notice=extra_ok").into_response(),
         Err(api::ApiError::SessionExpired) => {
             state.sessions.remove(&cookie_id);
@@ -1435,7 +1513,17 @@ async fn client_restore_post(
         let Some(client) = status.clients.iter().find(|c| c.id == id) else {
             return (StatusCode::NOT_FOUND, "Client not found").into_response();
         };
-        let snapshots = backups_res.unwrap_or_default();
+        let snapshots = match backups_res {
+            Ok(s) => s,
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                return res;
+            }
+            Err(_) => return Redirect::to(&format!("{redirect_base}err")).into_response(),
+        };
         if !snapshots.iter().any(|s| s.id == form.backup_id) {
             return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
         }
@@ -1542,7 +1630,20 @@ async fn client_download_get(
         let Some(client) = status.clients.iter().find(|c| c.id == id) else {
             return (StatusCode::NOT_FOUND, "Client not found").into_response();
         };
-        let snapshots = backups_res.unwrap_or_default();
+        let snapshots = match backups_res {
+            Ok(s) => s,
+            Err(api::ApiError::SessionExpired) => {
+                state.sessions.remove(&cookie_id);
+                let mut res = Redirect::to("/login").into_response();
+                res.headers_mut()
+                    .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
+                return res;
+            }
+            Err(err) => {
+                return (StatusCode::BAD_GATEWAY, format!("Upstream UrBackup error: {err}"))
+                    .into_response();
+            }
+        };
         if !snapshots.iter().any(|s| s.id == q.backup) {
             return (StatusCode::NOT_FOUND, "Snapshot does not belong to this client").into_response();
         }
@@ -1723,6 +1824,8 @@ async fn logs(
                     _ => true,
                 })
                 .collect();
+        } else {
+            log_lines.clear();
         }
     }
 
@@ -1761,6 +1864,8 @@ async fn logs_inspector(
                     _ => true,
                 })
                 .collect();
+        } else {
+            log_lines.clear();
         }
     }
     HtmlTemplate(LogInspectorPartial {
@@ -2044,12 +2149,20 @@ async fn settings_post(
     let custom_return = form.remove("_return");
 
     let scope = match scope_str.as_str() {
-        "group" if !target_str.is_empty() => SettingsScope::Group(target_str.clone()),
-        "client" => target_str
-            .parse::<u64>()
-            .map(SettingsScope::Client)
-            .unwrap_or(SettingsScope::Server),
-        _ => SettingsScope::Server,
+        "server" => SettingsScope::Server,
+        "group" => {
+            let Some(g) = validate_short_label(&target_str, 128) else {
+                return (StatusCode::BAD_REQUEST, "Invalid group target").into_response();
+            };
+            SettingsScope::Group(g)
+        }
+        "client" => match target_str.trim().parse::<u64>() {
+            Ok(cid) => SettingsScope::Client(cid),
+            Err(_) => {
+                return (StatusCode::BAD_REQUEST, "Invalid client target").into_response();
+            }
+        },
+        _ => return (StatusCode::BAD_REQUEST, "Invalid settings scope").into_response(),
     };
 
     let default_return = match &scope {
@@ -2101,10 +2214,9 @@ async fn settings_group_create_post(
     headers: HeaderMap,
     Form(form): Form<GroupNameForm>,
 ) -> Response {
-    let name = form.name.trim();
-    if name.is_empty() {
-        return (StatusCode::BAD_REQUEST, "Group name is required").into_response();
-    }
+    let Some(name) = validate_short_label(&form.name, 128) else {
+        return (StatusCode::BAD_REQUEST, "Invalid group name").into_response();
+    };
     let Some(api) = &state.api else {
         return Redirect::to("/settings?scope=group&notice=group_mock").into_response();
     };
@@ -2115,10 +2227,10 @@ async fn settings_group_create_post(
         return Redirect::to("/settings?scope=group&notice=auth").into_response();
     };
     let secure = is_request_https(&headers, state.server_tls);
-    match api.create_group(&session.ses, name).await {
+    match api.create_group(&session.ses, &name).await {
         Ok(()) => Redirect::to(&format!(
             "/settings?scope=group&target={}&notice=group_ok",
-            encode_uri_component(name)
+            encode_uri_component(&name)
         ))
         .into_response(),
         Err(api::ApiError::SessionExpired) => {
@@ -2137,10 +2249,9 @@ async fn settings_group_delete_post(
     headers: HeaderMap,
     Form(form): Form<GroupNameForm>,
 ) -> Response {
-    let name = form.name.trim();
-    if name.is_empty() {
-        return (StatusCode::BAD_REQUEST, "Group name is required").into_response();
-    }
+    let Some(name) = validate_short_label(&form.name, 128) else {
+        return (StatusCode::BAD_REQUEST, "Invalid group name").into_response();
+    };
     let Some(api) = &state.api else {
         return Redirect::to("/settings?scope=group&notice=group_del_mock").into_response();
     };
@@ -2151,7 +2262,7 @@ async fn settings_group_delete_post(
         return Redirect::to("/settings?scope=group&notice=auth").into_response();
     };
     let secure = is_request_https(&headers, state.server_tls);
-    match api.delete_group(&session.ses, name).await {
+    match api.delete_group(&session.ses, &name).await {
         Ok(()) => Redirect::to("/settings?scope=group&notice=group_del_ok").into_response(),
         Err(api::ApiError::SessionExpired) => {
             state.sessions.remove(&cookie_id);
@@ -2220,6 +2331,9 @@ async fn login_post(
 
     match api.login(&form.username, &form.password).await {
         Ok(auth) => {
+            if let Some(old_cid) = extract_cookie(&headers, COOKIE_NAME) {
+                state.sessions.remove(&old_cid);
+            }
             let secure = is_request_https(&headers, state.server_tls);
             crate::log_info!(
                 "auth",

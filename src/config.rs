@@ -43,6 +43,26 @@ OPTIONS (CLI flags override environment variables; omit a bind to disable that p
     -V, --version                  Print version and exit
 ";
 
+const MAX_SESSION_IDLE_SECS: u64 = 30 * 86_400; // 30 days max
+
+fn parse_strict_bool(raw: &str, flag: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(format!("Invalid boolean for {flag}: {raw} (expected true|false|1|0)")),
+    }
+}
+
+fn validate_urbackup_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) || trimmed.len() <= 8 {
+        return Err(format!(
+            "Invalid UrBackup URL '{trimmed}': must start with http:// or https://"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 fn normalize_bind(raw: Option<String>) -> Option<String> {
     raw.map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("off"))
@@ -99,7 +119,7 @@ impl Config {
             let mut next_value = |flag_name: &str| -> Result<String, String> {
                 if let Some(v) = inline_val {
                     Ok(v.to_string())
-                } else if i + 1 < args.len() {
+                } else if i + 1 < args.len() && !args[i + 1].starts_with('-') {
                     i += 1;
                     Ok(args[i].clone())
                 } else {
@@ -116,7 +136,7 @@ impl Config {
                 }
                 "--tls-disable" => {
                     cfg.tls_disabled = match inline_val {
-                        Some(v) => parse_env_bool(Some(v)),
+                        Some(v) => parse_strict_bool(v, flag)?,
                         None => true,
                     };
                 }
@@ -130,23 +150,25 @@ impl Config {
                         .trim()
                         .parse::<u64>()
                         .map_err(|_| format!("Invalid integer for {flag}: {raw}"))?;
-                    if parsed < 60 {
-                        return Err(format!("{flag} must be at least 60 seconds"));
+                    if !(60..=MAX_SESSION_IDLE_SECS).contains(&parsed) {
+                        return Err(format!(
+                            "{flag} must be between 60 and {MAX_SESSION_IDLE_SECS} seconds"
+                        ));
                     }
                     cfg.session_idle_secs = parsed;
                 }
                 "-u" | "--urbackup-url" => {
                     let raw = next_value(flag)?;
-                    let trimmed = raw.trim().to_string();
+                    let trimmed = raw.trim();
                     cfg.urbackup_url = if trimmed.is_empty() {
                         None
                     } else {
-                        Some(trimmed)
+                        Some(validate_urbackup_url(trimmed)?)
                     };
                 }
                 "--insecure-tls" => {
                     cfg.insecure_tls = match inline_val {
-                        Some(v) => parse_env_bool(Some(v)),
+                        Some(v) => parse_strict_bool(v, flag)?,
                         None => true,
                     };
                 }

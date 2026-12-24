@@ -11,7 +11,12 @@ where
     let v = Value::deserialize(deserializer)?;
     Ok(match v {
         Value::Bool(b) => b,
-        Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+        Value::Number(n) => n
+            .as_i64()
+            .map(|i| i != 0)
+            .or_else(|| n.as_u64().map(|u| u != 0))
+            .or_else(|| n.as_f64().map(|f| f != 0.0 && f.is_finite()))
+            .unwrap_or(false),
         Value::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
         _ => false,
     })
@@ -47,21 +52,39 @@ pub fn parse_rpc_response<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T,
 
     if let Some(err) = val.get("error") {
         if let Some(code) = err.as_i64() {
-            if code == 1 {
+            if code == 0 {
+                // 0 means no error
+            } else if code == 1 {
                 return Err(ApiError::SessionExpired);
-            }
-            if code == 2 {
+            } else if code == 2 {
                 return Err(ApiError::AuthFailed("Invalid username or password".into()));
+            } else {
+                return Err(ApiError::ServerError(format!("UrBackup error code {code}")));
             }
-            return Err(ApiError::ServerError(format!("UrBackup error code {code}")));
-        }
-        if let Some(msg) = err.as_str() {
-            if !msg.is_empty() {
-                let lower = msg.to_ascii_lowercase();
-                if lower.contains("login") || lower.contains("session") {
-                    return Err(ApiError::SessionExpired);
+        } else if let Some(b) = err.as_bool() {
+            if b {
+                return Err(ApiError::ServerError("UrBackup returned error=true".into()));
+            }
+        } else if let Some(msg) = err.as_str() {
+            let trimmed = msg.trim();
+            if !trimmed.is_empty() {
+                if let Ok(code) = trimmed.parse::<i64>() {
+                    if code == 1 {
+                        return Err(ApiError::SessionExpired);
+                    }
+                    if code == 2 {
+                        return Err(ApiError::AuthFailed("Invalid username or password".into()));
+                    }
+                    if code != 0 {
+                        return Err(ApiError::ServerError(format!("UrBackup error code {code}")));
+                    }
+                } else {
+                    let lower = trimmed.to_ascii_lowercase();
+                    if lower.contains("session") && (lower.contains("expir") || lower.contains("invalid")) {
+                        return Err(ApiError::SessionExpired);
+                    }
+                    return Err(ApiError::ServerError(trimmed.to_string()));
                 }
-                return Err(ApiError::ServerError(msg.to_string()));
             }
         }
     }

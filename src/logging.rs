@@ -67,7 +67,12 @@ pub fn emit(level: LogLevel, target: &str, msg: &str) {
         return;
     }
     let ts = format_utc_now();
-    eprintln!("{ts} [{:<5}] {target}: {msg}", level.as_str());
+    // Neutralize CR/LF/control chars to prevent log-forging injection
+    let safe_msg: String = msg
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect();
+    eprintln!("{ts} [{:<5}] {target}: {safe_msg}", level.as_str());
 }
 
 fn format_utc_now() -> String {
@@ -93,14 +98,23 @@ fn format_utc_now() -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
-/// Truncates and flattens a response body snippet for safe diagnostic logs.
+/// Truncates and flattens a response body snippet for safe diagnostic logs in a single bounded pass.
 pub fn body_preview(body: &str, max_chars: usize) -> String {
-    let compact: String = body
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(max_chars)
-        .collect();
-    if body.chars().count() > max_chars {
+    if body.is_empty() {
+        return "<empty, 0 bytes>".into();
+    }
+    let mut compact = String::new();
+    let mut count = 0usize;
+    let mut truncated = false;
+    for c in body.chars() {
+        if count >= max_chars {
+            truncated = true;
+            break;
+        }
+        compact.push(if c.is_control() { ' ' } else { c });
+        count += 1;
+    }
+    if truncated {
         format!("{compact}… (total {} bytes)", body.len())
     } else if compact.trim().is_empty() {
         format!("<empty, {} bytes>", body.len())

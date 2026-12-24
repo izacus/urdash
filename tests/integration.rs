@@ -1139,3 +1139,141 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(Config::parse(&["--unknown".into()], |_| None).is_err());
         assert!(Config::parse(&["--session-idle-secs".into(), "10".into()], |_| None).is_err());
     }
+
+    #[tokio::test]
+    async fn adversarial_web_params_cookies_redirects_and_config_corner_cases() {
+        use axum::http::HeaderValue;
+        use urdash::config::Config;
+        use urdash::mock::sanitize_path;
+        use urdash::session::{
+            extract_cookie, is_request_https, set_session_cookie_header, COOKIE_NAME,
+        };
+
+        // 1. Multi-hop X-Forwarded-Proto: "https, http" must be recognized as HTTPS
+        let mut xfp = axum::http::HeaderMap::new();
+        xfp.insert("x-forwarded-proto", HeaderValue::from_static("https, http"));
+        assert!(is_request_https(&xfp, false));
+
+        // 2. extract_cookie survives non-ASCII sibling cookies and unquotes RFC 6265 quoted values
+        let mut non_ascii = axum::http::HeaderMap::new();
+        non_ascii.insert(
+            header::COOKIE,
+            HeaderValue::from_bytes(b"other=caf\xc3\xa9; urdash_session=\"deadbeef1234\"").unwrap(),
+        );
+        assert_eq!(
+            extract_cookie(&non_ascii, COOKIE_NAME).as_deref(),
+            Some("deadbeef1234")
+        );
+
+        // 3. set_session_cookie_header rejects attribute injection (;) and CR/LF without panicking
+        let safe_cookie = set_session_cookie_header("abc; Domain=evil.com\r\nX: 1", 1800, true);
+        let safe_str = safe_cookie.to_str().unwrap();
+        assert!(!safe_str.contains("Domain=evil.com"));
+        assert!(!safe_str.contains('\r'));
+
+        // 4. Non-ASCII return_to must NOT panic Redirect::to; falls back cleanly
+        let app = build_app(Arc::new(AppState::mock_only()));
+        let r_nonascii = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/1/backup")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("backup_type=incr_file&return_to=%2Fcaf%C3%A9"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_nonascii.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_nonascii.headers().get(header::LOCATION).unwrap(),
+            "/clients/1?notice=backup_mock"
+        );
+
+        // 5. append_query_param replaces duplicate notice param (no 400 Bad Request) & keeps #fragment
+        let r_dup = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/1/backup")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "backup_type=incr_file&return_to=%2Fclients%2F1%3Ftab%3Doverview%26notice%3Dold%23top",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let dup_loc = r_dup.headers().get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+        assert!(dup_loc.ends_with("#top"), "fragment lost: {dup_loc}");
+        assert_eq!(dup_loc.matches("notice=").count(), 1, "duplicate notice key: {dup_loc}");
+        let (follow_status, _, _) = get_page(dup_loc.split('#').next().unwrap()).await;
+        assert_eq!(follow_status, StatusCode::OK);
+
+        // 6. settings_post rejects malformed _scope=client / blank _scope=group with 400 (never overwrites Server)
+        for bad_body in [
+            "_scope=client&_target=notanumber&max_file_incr=5",
+            "_scope=group&_target=%20%20&max_file_incr=5",
+        ] {
+            let r = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/settings")
+                        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .body(Body::from(bad_body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::BAD_REQUEST, "expected 400 for {bad_body}");
+        }
+
+        // 7. clients_bulk_backup_post properly percent-decodes form keys & values
+        let r_pct = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/bulk-backup")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("client%5Fids=3&backup%5Ftype=incr%5Ffile"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_pct.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_pct.headers().get(header::LOCATION).unwrap(),
+            "/clients?bulk=mock&btype=incr_file&count=1&skipped=0"
+        );
+
+        // 8. Control characters & oversized inputs rejected on add_client / create_group
+        let r_ctrl = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/add")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("name=bad%0D%0Aclient"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_ctrl.status(), StatusCode::BAD_REQUEST);
+
+        // 9. sanitize_path supports deep paths (>16 segments) & normalizes Windows backslashes
+        let deep = (1..=20).map(|i| format!("d{i}")).collect::<Vec<_>>().join("/");
+        assert_eq!(sanitize_path(&deep), deep);
+        assert_eq!(sanitize_path(r"Users\alex\notes.md"), "Users/alex/notes.md");
+
+        // 10. CLI config rejects flag-swallowing, invalid inline bool, invalid URL scheme, and huge idle_secs
+        assert!(Config::parse(&["--bind".into(), "--tls-disable".into()], |_| None).is_err());
+        assert!(Config::parse(&["--tls-disable=maybe".into()], |_| None).is_err());
+        assert!(Config::parse(&["--urbackup-url".into(), "ftp://bad.host".into()], |_| None).is_err());
+        assert!(Config::parse(&["--session-idle-secs".into(), "18446744073709551615".into()], |_| None).is_err());
+    }

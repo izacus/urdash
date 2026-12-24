@@ -55,15 +55,24 @@ pub async fn serve_https(
     acceptor: TlsAcceptor,
 ) -> Result<(), String> {
     loop {
-        let (tcp_stream, _) = listener
-            .accept()
-            .await
-            .map_err(|e| format!("TCP accept error: {e}"))?;
+        let (tcp_stream, _) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(err) => {
+                crate::log_warn!("tls", "Transient TCP accept error: {err}");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                continue;
+            }
+        };
         let acceptor = acceptor.clone();
         let router = app.clone();
 
         tokio::spawn(async move {
-            let Ok(tls_stream) = acceptor.accept(tcp_stream).await else {
+            let handshake = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                acceptor.accept(tcp_stream),
+            )
+            .await;
+            let Ok(Ok(tls_stream)) = handshake else {
                 return;
             };
             let io = TokioIo::new(tls_stream);

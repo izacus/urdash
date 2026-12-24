@@ -27,9 +27,15 @@ pub fn encode_uri_component(input: &str) -> String {
 }
 
 pub fn sanitize_path(raw: &str) -> String {
-    raw.split('/')
-        .filter(|seg| !seg.is_empty() && *seg != "." && *seg != ".." && !seg.contains('\\') && !seg.chars().any(|c| c.is_control()))
-        .take(16)
+    raw.replace('\\', "/")
+        .split('/')
+        .filter(|seg| {
+            !seg.is_empty()
+                && *seg != "."
+                && *seg != ".."
+                && !seg.chars().any(|c| c.is_control())
+        })
+        .take(64)
         .collect::<Vec<_>>()
         .join("/")
 }
