@@ -6,7 +6,7 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 - **Single-Binary Architecture**: Compiled as a single standalone Rust executable (`axum` + `tokio` + `askama` + `reqwest`/`rustls` + `rust-embed`) with all CSS, JS, and templates embedded and zero runtime dependencies.
 - **Zero Frontend Build Step / Zero npm Bloat**: Vanilla modern CSS and plain JavaScript (split into pure testable `core.js` + thin DOM wiring `app.js`).
 - **Stateless Mock Mode**: Default offline preview mode populated with representative UrBackup 2.5.39 data; intentionally read-only with no persistence.
-- **Live Server Mode**: Enabled via `URBACKUP_URL` environment variable; communicates with UrBackup over `POST /x?a=<action>`.
+- **Live Server Mode**: Enabled via `URDASH_URBACKUP_URL` environment variable; communicates with UrBackup over `POST /x?a=<action>`.
 
 ---
 
@@ -17,8 +17,8 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 | `URDASH_TLS_HOSTS` | *(localhost, 127.0.0.1, ::1)* | Comma-separated extra hostnames/IPs to include as SANs in the self-signed certificate |
 | `URDASH_TLS_DISABLE` | `false` | Set to `1` / `true` to serve plain HTTP (e.g. behind a TLS-terminating reverse proxy) |
 | `URDASH_SESSION_IDLE_SECS` | `1800` | Sliding idle session timeout in seconds (mirrors UrBackup's 30-minute default) |
-| `URBACKUP_URL` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.example.com`) |
-| `URBACKUP_INSECURE_TLS` | `false` | Set to `1` / `true` / `yes` to disable upstream HTTPS certificate verification (e.g. self-signed certs); strict TLS verification is always enabled by default |
+| `URDASH_URBACKUP_URL` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.example.com`) |
+| `URDASH_INSECURE_TLS` | `false` | Set to `1` / `true` / `yes` to disable upstream HTTPS certificate verification (e.g. self-signed certs); strict TLS verification is always enabled by default |
 
 ---
 

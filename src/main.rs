@@ -39,7 +39,7 @@ async fn main() {
         if cfg.insecure_tls {
             log_warn!(
                 "startup",
-                "HTTPS certificate verification is disabled for upstream UrBackup server (--insecure-tls / URBACKUP_INSECURE_TLS)"
+                "HTTPS certificate verification is disabled for upstream UrBackup server (--insecure-tls / URDASH_INSECURE_TLS)"
             );
         }
         let api = create_client_with_options(

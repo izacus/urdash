@@ -1079,8 +1079,8 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             "URDASH_TLS_DISABLE" => Some("false".into()),
             "URDASH_TLS_HOSTS" => Some("env.lan".into()),
             "URDASH_SESSION_IDLE_SECS" => Some("900".into()),
-            "URBACKUP_URL" => Some("https://env.example".into()),
-            "URBACKUP_INSECURE_TLS" => Some("false".into()),
+            "URDASH_URBACKUP_URL" => Some("https://env.example".into()),
+            "URDASH_INSECURE_TLS" => Some("false".into()),
             _ => None,
         };
 
@@ -1139,10 +1139,18 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(!both_off.has_any_listener());
 
         // --help, --version, and error cases
-        assert!(matches!(
-            Config::parse(&["--help".into()], |_| None).unwrap(),
-            ParseOutcome::Help(_)
-        ));
+        let ParseOutcome::Help(help) = Config::parse(&["--help".into()], |_| None).unwrap() else {
+            panic!("expected Help");
+        };
+        assert!(help.contains("[env: URDASH_URBACKUP_URL]"));
+        assert!(help.contains("[env: URDASH_INSECURE_TLS]"));
+        for segment in help.split("[env: ").skip(1) {
+            let var_name = segment.split(']').next().unwrap_or("");
+            assert!(
+                var_name.starts_with("URDASH_"),
+                "expected all env vars in --help to start with URDASH_, found: {var_name}"
+            );
+        }
         assert!(matches!(
             Config::parse(&["--version".into()], |_| None).unwrap(),
             ParseOutcome::Version(_)

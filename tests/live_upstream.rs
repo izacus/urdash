@@ -1,18 +1,18 @@
 //! Optional live-upstream verification test.
-//! Skipped unless `URBACKUP_TEST_URL`, `URBACKUP_TEST_USER`, and `URBACKUP_TEST_PASS`
+//! Skipped unless `URDASH_TEST_URL`, `URDASH_TEST_USER`, and `URDASH_TEST_PASS`
 //! are set in the environment (never hardcode credentials in source).
 
 use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion, SettingsScope};
 
 #[tokio::test]
 async fn live_upstream_read_only_smoke_test() {
-    let Ok(url) = std::env::var("URBACKUP_TEST_URL") else {
+    let Ok(url) = std::env::var("URDASH_TEST_URL") else {
         return;
     };
-    let Ok(user) = std::env::var("URBACKUP_TEST_USER") else {
+    let Ok(user) = std::env::var("URDASH_TEST_USER") else {
         return;
     };
-    let Ok(pass) = std::env::var("URBACKUP_TEST_PASS") else {
+    let Ok(pass) = std::env::var("URDASH_TEST_PASS") else {
         return;
     };
 

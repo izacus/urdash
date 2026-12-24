@@ -12,7 +12,7 @@ A fast, single-binary, responsive external web UI for **UrBackup Server (tested 
 - Bulk and per-client file/image backups, job stop, snapshot browser/delete, file/folder restore, and proxied `.ZIP` downloads
 - In-place Log Inspector, per-client 14-day storage sparklines, and 3-tier Settings (`Server`, `Groups`, `Clients`)
 - Responsive Light / Dark / Auto UI with `Ctrl + K` quick jump and locale-aware dates
-- Stateless offline mock mode when `URBACKUP_URL` is unset
+- Stateless offline mock mode when `URDASH_URBACKUP_URL` is unset
 
 ---
 
@@ -42,7 +42,7 @@ cargo build --release
 
 **Using environment variables (PowerShell):**
 ```powershell
-$env:URBACKUP_URL = "https://backup.example.com"
+$env:URDASH_URBACKUP_URL = "https://backup.example.com"
 $env:URDASH_BIND = "0.0.0.0:3000"
 $env:URDASH_HTTPS_BIND = "0.0.0.0:3443"
 $env:URDASH_TLS_HOSTS = "urdash.lan,192.168.1.10"
@@ -62,7 +62,7 @@ docker run -d --name urdash \
   --restart unless-stopped \
   -p 3000:3000 \
   -p 3443:3443 \
-  -e URBACKUP_URL="https://backup.example.com" \
+  -e URDASH_URBACKUP_URL="https://backup.example.com" \
   -e URDASH_TLS_HOSTS="urdash.lan,192.168.1.10" \
   ghcr.io/izacus/urdash:latest
 ```
@@ -77,15 +77,15 @@ services:
       - "3000:3000"
       - "3443:3443"
     environment:
-      URBACKUP_URL: "https://backup.example.com"
+      URDASH_URBACKUP_URL: "https://backup.example.com"
       URDASH_TLS_HOSTS: "urdash.lan,192.168.1.10"
-      # URBACKUP_INSECURE_TLS: "true" # if upstream uses a self-signed cert
+      # URDASH_INSECURE_TLS: "true" # if upstream uses a self-signed cert
 ```
 
 Or build locally:
 ```bash
 docker build -t urdash .
-docker run --rm -p 3000:3000 -p 3443:3443 -e URBACKUP_URL="https://backup.example.com" urdash
+docker run --rm -p 3000:3000 -p 3443:3443 -e URDASH_URBACKUP_URL="https://backup.example.com" urdash
 ```
 
 ---
@@ -101,8 +101,8 @@ Every environment variable can also be passed as a CLI flag (CLI flags take prec
 | `URDASH_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely. |
 | `URDASH_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
 | `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
-| `URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.example.com` or `http://127.0.0.1:55414`). When unset, UrDash runs in stateless read-only mock mode. |
-| `URBACKUP_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
+| `URDASH_URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.example.com` or `http://127.0.0.1:55414`). When unset, UrDash runs in stateless read-only mock mode. |
+| `URDASH_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
 | `URDASH_LOG` | `-l`, `--log-level <LEVEL>` | `info` | Log verbosity (`off`, `error`, `warn`, `info`, `debug`, `trace`). At `warn`/`error`, upstream HTTP status, final URL, content-type, and body snippets are logged. |
 | `URDASH_TRUSTED_PROXIES` | `--trusted-proxies <CIDRS>` | *(unset)* | Comma-separated proxy IPs/CIDRs (e.g. `127.0.0.1,172.16.0.0/12`). `X-Forwarded-Proto` and `X-Forwarded-Host` are only honored from matching peers (all other peers are still served normally with forwarded headers ignored). |
 | — | `-h`, `--help` | — | Print CLI usage and exit. |
@@ -159,9 +159,9 @@ node --test tests/js/core.test.js
 
 To run the optional read-only smoke test against a live UrBackup Server:
 ```bash
-URBACKUP_TEST_URL="https://backup.example.com" \
-URBACKUP_TEST_USER="admin" \
-URBACKUP_TEST_PASS="your-password" \
+URDASH_TEST_URL="https://backup.example.com" \
+URDASH_TEST_USER="admin" \
+URDASH_TEST_PASS="your-password" \
 cargo test --test live_upstream -- --nocapture
 ```
 

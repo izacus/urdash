@@ -660,28 +660,28 @@ fn validate_short_label(raw: &str, max_len: usize) -> Option<String> {
 fn notice_text(code: Option<&str>) -> String {
     match code {
         Some("backup_ok") => "Backup started on UrBackup server.".into(),
-        Some("backup_mock") => "Mock mode: Backup simulated. Set URBACKUP_URL to trigger on a live server.".into(),
+        Some("backup_mock") => "Mock mode: Backup simulated. Set URDASH_URBACKUP_URL to trigger on a live server.".into(),
         Some("backup_err") => "Failed to start backup on UrBackup server.".into(),
         Some("stop_ok") => "Stop request sent to UrBackup server.".into(),
-        Some("stop_mock") => "Mock mode: Stop request simulated. Set URBACKUP_URL to stop jobs on a live server.".into(),
+        Some("stop_mock") => "Mock mode: Stop request simulated. Set URDASH_URBACKUP_URL to stop jobs on a live server.".into(),
         Some("stop_err") => "Failed to stop job on UrBackup server.".into(),
         Some("add_ok") => "Client registered on UrBackup server.".into(),
-        Some("add_mock") => "Mock mode: Client registration simulated. Set URBACKUP_URL to add clients on a live server.".into(),
+        Some("add_mock") => "Mock mode: Client registration simulated. Set URDASH_URBACKUP_URL to add clients on a live server.".into(),
         Some("add_err") => "Failed to register client on UrBackup server.".into(),
         Some("extra_ok") => "Discovery target added on UrBackup server.".into(),
-        Some("extra_mock") => "Mock mode: Discovery target simulated. Set URBACKUP_URL to add targets on a live server.".into(),
+        Some("extra_mock") => "Mock mode: Discovery target simulated. Set URDASH_URBACKUP_URL to add targets on a live server.".into(),
         Some("extra_err") => "Failed to add discovery target on UrBackup server.".into(),
         Some("delete_ok") => "Backup snapshot marked for deletion on UrBackup server.".into(),
-        Some("delete_mock") => "Mock mode: Backup deletion simulated. Set URBACKUP_URL to delete snapshots on a live server.".into(),
+        Some("delete_mock") => "Mock mode: Backup deletion simulated. Set URDASH_URBACKUP_URL to delete snapshots on a live server.".into(),
         Some("delete_err") => "Failed to delete backup snapshot on UrBackup server.".into(),
         Some("recalc_ok") => "Storage statistics recalculation queued on UrBackup server.".into(),
-        Some("recalc_mock") => "Mock mode: Storage recalculation simulated. Set URBACKUP_URL to run on a live server.".into(),
+        Some("recalc_mock") => "Mock mode: Storage recalculation simulated. Set URDASH_URBACKUP_URL to run on a live server.".into(),
         Some("recalc_err") => "Failed to trigger statistics recalculation on UrBackup server.".into(),
         Some("group_ok") => "Client group created on UrBackup server.".into(),
-        Some("group_mock") => "Mock mode: Group creation simulated. Set URBACKUP_URL to create groups on a live server.".into(),
+        Some("group_mock") => "Mock mode: Group creation simulated. Set URDASH_URBACKUP_URL to create groups on a live server.".into(),
         Some("group_err") => "Failed to create client group on UrBackup server.".into(),
         Some("group_del_ok") => "Client group deleted on UrBackup server.".into(),
-        Some("group_del_mock") => "Mock mode: Group deletion simulated. Set URBACKUP_URL to delete groups on a live server.".into(),
+        Some("group_del_mock") => "Mock mode: Group deletion simulated. Set URDASH_URBACKUP_URL to delete groups on a live server.".into(),
         Some("group_del_err") => "Failed to delete client group on UrBackup server.".into(),
         Some("auth") => "Sign in at /login first to perform actions on the live UrBackup server.".into(),
         _ => String::new(),
@@ -1077,7 +1077,7 @@ async fn clients(
     let bulk_banner = match q.bulk.as_deref() {
         Some("ok") => format!("{label} triggered for {count} client(s){skipped_note}."),
         Some("mock") => format!(
-            "Mock mode: {label} simulated for {count} client(s){skipped_note}. Set URBACKUP_URL to trigger on a live server."
+            "Mock mode: {label} simulated for {count} client(s){skipped_note}. Set URDASH_URBACKUP_URL to trigger on a live server."
         ),
         Some("auth") => "Sign in at /login first to trigger backups on the live UrBackup server.".into(),
         Some("err") => "One or more backup triggers failed on the UrBackup server.".into(),
@@ -1452,7 +1452,7 @@ async fn client_detail(
             client.name
         ),
         Some("mock") => format!(
-            "Mock mode: Restore to original destination simulated on {} for snapshot #{selected_backup_id} (/{restored_display}). Set URBACKUP_URL to push real restores.",
+            "Mock mode: Restore to original destination simulated on {} for snapshot #{selected_backup_id} (/{restored_display}). Set URDASH_URBACKUP_URL to push real restores.",
             client.name
         ),
         Some("auth") => "Sign in at /login first to start a restore on the live UrBackup server.".into(),
@@ -1491,7 +1491,7 @@ async fn client_detail(
     let setting_sections = group_settings_by_category(client_fields);
     let notice_banner = match q.saved.as_deref() {
         Some("ok") => "Client settings saved to UrBackup server.".into(),
-        Some("mock") => "Mock mode is read-only — set URBACKUP_URL to save changes to a live UrBackup server.".into(),
+        Some("mock") => "Mock mode is read-only — set URDASH_URBACKUP_URL to save changes to a live UrBackup server.".into(),
         Some("auth") => "Sign in at /login first to save settings to the live UrBackup server.".into(),
         Some("err") => "Failed to save client settings to UrBackup server.".into(),
         _ => notice_text(q.notice.as_deref()),
@@ -2229,7 +2229,7 @@ async fn settings(
 
     let save_banner = match q.saved.as_deref() {
         Some("ok") => "Settings saved to UrBackup server.".into(),
-        Some("mock") => "Mock mode is read-only — set URBACKUP_URL to save changes to a live UrBackup server.".into(),
+        Some("mock") => "Mock mode is read-only — set URDASH_URBACKUP_URL to save changes to a live UrBackup server.".into(),
         Some("auth") => "Sign in at /login first to save settings to the live UrBackup server.".into(),
         Some("err") => "Failed to save settings to UrBackup server. Check server connectivity and permissions.".into(),
         _ => notice_text(q.notice.as_deref()),
@@ -2428,7 +2428,7 @@ async fn login_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
         .api
         .as_ref()
         .map(|a| display_server_host(&headers, a.base_url()))
-        .unwrap_or_else(|| "Mock mode (set URBACKUP_URL for live server)".into());
+        .unwrap_or_else(|| "Mock mode (set URDASH_URBACKUP_URL for live server)".into());
     HtmlTemplate(LoginTemplate {
         server_url,
         error_msg: String::new(),
