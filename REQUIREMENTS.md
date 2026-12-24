@@ -95,7 +95,15 @@ All environment variables are prefixed with `URDASH_` and have equivalent CLI fl
   3. **Clients** (`/settings?scope=client`) — Master-detail split: searchable, scrollable client list on the left (`*` / `Override` badges) and selected client's **Client Policy Overrides** (`Server → <Group> → <Client>`) on the right.
 - **Section Grouping**: Group settings under titled section headers (**Server**, **Image Backups**, **File Backups**) rather than repeating category pills on every row; search hides empty sections.
 - **Interactive Overrides**: Inherited fields start locked (`disabled`) with their source badge (`Inherited from Server` / `Inherited from <Group>`). Clicking **Override** unlocks the field; clicking **Reset** restores the inherited value and locks it again.
-- **Live Save**: Real `POST /settings` form writes to UrBackup via `UrBackupApi::save_settings` in live mode and remains stateless in mock mode.
+- **Live Save & Non-Destructive Integrity (Non-Negotiable)**:
+  - Real `POST /settings` form writes to UrBackup via `UrBackupApi::save_settings` in live mode and remains stateless in mock mode.
+  - **Destructive setting loss, clobbering, or misrouted writes are strictly unacceptable**:
+    - Never leak mock defaults into live mode; if live settings fail to load from UrBackup, fail closed (show an error alert and disable **Save**).
+    - Never modify unlisted server-side settings or archival rules when saving displayed fields.
+    - Group reads/writes MUST resolve a positive group ID and target negative `t_clientid = -groupid`, and group deletion (`sa=groupremove`) MUST pass numeric `id = groupid` — never `0` (Server Defaults). Reject `"Default"` or unknown group names before issuing any write/delete RPC.
+    - Preserve UrBackup's exact `use` bitmask (`1` = `c_use_group` inherited, `2` = `c_use_value` overridden, `4` = `c_use_value_client`, `3/5/6/7` = merged) on both read and write; never silently overwrite untouched bitmasks or invert `1`/`2`.
+    - Only display settings valid for the active scope (e.g., `no_images` and `image_file_format` are Server-only; `image_file_format` uses a `<select>` dropdown with UrBackup's exact format codes).
+    - Every settings read, write, clear, override, reset, and group-delete path MUST be exhaustively tested against an UrBackup-2.5.x-faithful `settings_db.settings` simulator (`tests/settings_safety.rs`) before shipping any change.
 
 ---
 
@@ -105,6 +113,6 @@ All environment variables are prefixed with `URDASH_` and have equivalent CLI fl
 - **Error Logging & Observability**: Every upstream RPC/download failure, HTTP 5xx/502 error response returned to the browser, and template rendering failure MUST be logged via the structured logger (`src/logging.rs`) at `WARN` or `ERROR` level with the redacted request URL/action, HTTP status, content-type, and truncated body preview (never leaking `ses` tokens or credentials).
 - **Security Hardening**: CSRF origin check on POSTs, reserved-key stripping on `save_settings`, `ses` redaction in `Debug` & error logs, log-injection control-character stripping, `reqwest` timeouts + `Policy::none()`, 10s TLS handshake timeout, and `URDASH_TRUSTED_PROXIES` CIDR gating for forwarded headers.
 - **Automated Tests & CI/Release**:
-  - **Rust** (`cargo test --offline`): Upstream UrBackup 2.5 DTO/quirks parsing, PBKDF2-SHA256 + MD5 auth hashing, full HTTP round-trip tests against a local mock UrBackup server, `SessionStore` tests, CLI/env config & trusted-proxy tests, and Axum route/security/regression tests (plus optional env-gated `live_upstream` smoke test via `URDASH_TEST_*`).
+  - **Rust** (`cargo test --offline`): Upstream UrBackup 2.5 DTO/quirks parsing, PBKDF2-SHA256 + MD5 auth hashing, full HTTP round-trip tests against a local mock UrBackup server, `SessionStore` tests, CLI/env config & trusted-proxy tests, Axum route/security/regression tests, and the dedicated **Settings Safety Suite** (`tests/settings_safety.rs`) enforcing non-destructive Server/Group/Client settings invariants against an UrBackup-faithful SQLite model (plus optional env-gated `live_upstream` smoke test via `URDASH_TEST_*`).
   - **JavaScript** (`node --test tests/js/core.test.js`): Zero-dependency Node built-in tests covering every pure helper and edge case in `static/js/core.js`.
   - **CI & Packaging** (`.github/workflows/build.yml`): Single pipeline running Rust + JS tests, building native static musl binaries (`amd64` + `arm64`) once, publishing multi-arch `gcr.io/distroless/static-debian12:nonroot` Docker images (`ghcr.io/izacus/urdash`) and GitHub Releases under AGPL-3.0.
