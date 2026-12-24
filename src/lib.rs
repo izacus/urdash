@@ -1,6 +1,7 @@
 #[allow(dead_code)]
 pub mod api;
 pub mod config;
+pub mod logging;
 pub mod mock;
 pub mod models;
 #[allow(dead_code)]

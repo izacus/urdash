@@ -56,6 +56,18 @@ impl UrBackupV25Client {
             .collect();
 
         let url = build_rpc_url(&self.base_url, action);
+        let safe_keys: Vec<&str> = form_pairs
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .filter(|k| *k != "password" && *k != "ses")
+            .collect();
+        crate::log_debug!(
+            "urbackup.rpc",
+            "POST {url} (fields=[{}], has_ses={})",
+            safe_keys.join(","),
+            ses.is_some()
+        );
+
         let resp = self
             .http
             .post(&url)
@@ -63,17 +75,69 @@ impl UrBackupV25Client {
             .form(&form_pairs)
             .send()
             .await
-            .map_err(|e| ApiError::Http(e.to_string()))?;
+            .map_err(|e| {
+                crate::log_error!(
+                    "urbackup.rpc",
+                    "POST {url} transport error: {e}"
+                );
+                ApiError::Http(e.to_string())
+            })?;
 
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let final_url = resp.url().to_string();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("<none>")
+            .to_string();
+        let body = resp.text().await.map_err(|e| {
+            crate::log_error!(
+                "urbackup.rpc",
+                "POST {url} (final={final_url}, status={status}) failed reading body: {e}"
+            );
+            ApiError::Http(e.to_string())
+        })?;
+
+        crate::log_debug!(
+            "urbackup.rpc",
+            "POST {url} -> status={status} final={final_url} content-type={content_type} bytes={}",
+            body.len()
+        );
+
         if !status.is_success() {
+            crate::log_warn!(
+                "urbackup.rpc",
+                "POST {url} -> HTTP {status} (final={final_url}, content-type={content_type}, body={})",
+                crate::logging::body_preview(&body, 300)
+            );
             return Err(ApiError::Http(format!("HTTP {status} from {action}")));
         }
-        parse_rpc_response(&body)
+        parse_rpc_response(&body).map_err(|err| {
+            match &err {
+                ApiError::InvalidJson(msg) => {
+                    crate::log_error!(
+                        "urbackup.rpc",
+                        "POST {url} returned invalid JSON ({msg}) [status={status}, final={final_url}, content-type={content_type}, body={}]",
+                        crate::logging::body_preview(&body, 300)
+                    );
+                }
+                ApiError::SessionExpired => {
+                    crate::log_warn!(
+                        "urbackup.rpc",
+                        "POST {url} -> upstream session expired (error=1)"
+                    );
+                }
+                other => {
+                    crate::log_warn!(
+                        "urbackup.rpc",
+                        "POST {url} -> upstream RPC error: {other} [status={status}, body={}]",
+                        crate::logging::body_preview(&body, 200)
+                    );
+                }
+            }
+            err
+        })
     }
 }
 

@@ -1,6 +1,7 @@
 //! Application configuration parsed from environment variables and CLI flags.
 //! CLI arguments always take precedence over environment variables.
 
+use crate::logging::LogLevel;
 use crate::session::DEFAULT_IDLE_TTL_SECS;
 use crate::web::parse_env_bool;
 
@@ -13,6 +14,7 @@ pub struct Config {
     pub session_idle_secs: u64,
     pub urbackup_url: Option<String>,
     pub insecure_tls: bool,
+    pub log_level: LogLevel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +38,7 @@ OPTIONS (CLI flags override environment variables; omit a bind to disable that p
         --session-idle-secs <SEC>  Sliding idle session timeout in seconds (>= 60) [env: URDASH_SESSION_IDLE_SECS] [default: 1800]
     -u, --urbackup-url <URL>       Upstream UrBackup Server URL (omit for mock mode) [env: URBACKUP_URL]
         --insecure-tls[=BOOL]      Skip TLS verification for upstream UrBackup server [env: URBACKUP_INSECURE_TLS]
+    -l, --log-level <LEVEL>        Log verbosity: off|error|warn|info|debug|trace [env: URDASH_LOG] [default: info]
     -h, --help                     Print this help message and exit
     -V, --version                  Print version and exit
 ";
@@ -69,6 +72,10 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             insecure_tls: parse_env_bool(env("URBACKUP_INSECURE_TLS").as_deref()),
+            log_level: env("URDASH_LOG")
+                .as_deref()
+                .and_then(LogLevel::parse)
+                .unwrap_or(LogLevel::Info),
         };
 
         let mut i = 0;
@@ -142,6 +149,12 @@ impl Config {
                         Some(v) => parse_env_bool(Some(v)),
                         None => true,
                     };
+                }
+                "-l" | "--log-level" => {
+                    let raw = next_value(flag)?;
+                    cfg.log_level = LogLevel::parse(&raw).ok_or_else(|| {
+                        format!("Invalid log level for {flag}: {raw} (expected off|error|warn|info|debug|trace)")
+                    })?;
                 }
                 other => {
                     return Err(format!("Unknown argument: {other}\nRun with --help for usage."));

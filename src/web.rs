@@ -2200,6 +2200,7 @@ async fn login_post(
 
     match api.login(&form.username, &form.password).await {
         Ok(auth) => {
+            crate::log_info!("auth", "User '{}' signed in successfully", auth.username);
             let cookie_id = state.sessions.insert(auth);
             let secure = is_request_https(&headers, state.server_tls);
             let mut res = Redirect::to("/").into_response();
@@ -2209,14 +2210,22 @@ async fn login_post(
             );
             res
         }
-        Err(err) => (
-            StatusCode::UNAUTHORIZED,
-            HtmlTemplate(LoginTemplate {
-                server_url: display_server_host(&headers, api.base_url()),
-                error_msg: err.to_string(),
-            }),
-        )
-            .into_response(),
+        Err(err) => {
+            crate::log_warn!(
+                "auth",
+                "Login failed for user '{}' against {}: {err}",
+                form.username,
+                api.base_url()
+            );
+            (
+                StatusCode::UNAUTHORIZED,
+                HtmlTemplate(LoginTemplate {
+                    server_url: display_server_host(&headers, api.base_url()),
+                    error_msg: err.to_string(),
+                }),
+            )
+                .into_response()
+        }
     }
 }
 

@@ -101,6 +101,7 @@ Every environment variable can also be passed as a CLI flag (CLI flags take prec
 | `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
 | `URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.example.com` or `http://127.0.0.1:55414`). When unset, UrDash runs in stateless read-only mock mode. |
 | `URBACKUP_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
+| `URDASH_LOG` | `-l`, `--log-level <LEVEL>` | `info` | Log verbosity (`off`, `error`, `warn`, `info`, `debug`, `trace`). At `warn`/`error`, upstream HTTP status, final URL, content-type, and body snippets are logged. |
 | — | `-h`, `--help` | — | Print CLI usage and exit. |
 | — | `-V`, `--version` | — | Print version and exit. |
 

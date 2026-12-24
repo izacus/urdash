@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion};
 use urdash::config::{Config, ParseOutcome};
-use urdash::tls;
+use urdash::{log_error, log_info, log_warn, logging, tls};
 use urdash::web::{build_app, AppState};
 
 #[tokio::main]
@@ -22,17 +22,21 @@ async fn main() {
         }
     };
 
+    logging::init(cfg.log_level);
+
     if !cfg.has_any_listener() {
-        eprintln!(
-            "WARNING: Neither HTTP (--bind / URDASH_BIND) nor HTTPS (--https-bind / URDASH_HTTPS_BIND) listen address is set. Nothing to serve; exiting."
+        log_warn!(
+            "startup",
+            "Neither HTTP (--bind / URDASH_BIND) nor HTTPS (--https-bind / URDASH_HTTPS_BIND) listen address is set. Nothing to serve; exiting."
         );
         std::process::exit(1);
     }
 
     let live_api = cfg.urbackup_url.as_deref().map(|url| {
         if cfg.insecure_tls {
-            eprintln!(
-                "WARNING: HTTPS certificate verification is disabled for upstream UrBackup server (--insecure-tls / URBACKUP_INSECURE_TLS)"
+            log_warn!(
+                "startup",
+                "HTTPS certificate verification is disabled for upstream UrBackup server (--insecure-tls / URBACKUP_INSECURE_TLS)"
             );
         }
         let api = create_client_with_options(
@@ -42,10 +46,12 @@ async fn main() {
                 insecure_tls: cfg.insecure_tls,
             },
         );
-        println!(
-            "UrDash connected to UrBackup API {} ({})",
+        log_info!(
+            "startup",
+            "UrDash connected to UrBackup API {} ({}) [log_level={}]",
             api.version().as_str(),
-            api.base_url()
+            api.base_url(),
+            cfg.log_level.as_str()
         );
         api
     });
@@ -125,7 +131,7 @@ async fn bind_or_exit(proto: &str, addr: &str) -> tokio::net::TcpListener {
     match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(err) => {
-            eprintln!("Failed to bind {proto} {addr}: {err}");
+            log_error!("startup", "Failed to bind {proto} {addr}: {err}");
             std::process::exit(1);
         }
     }
@@ -135,7 +141,7 @@ fn build_acceptor_or_exit(tls_hosts: &[String]) -> tokio_rustls::TlsAcceptor {
     match tls::build_self_signed_acceptor(tls_hosts) {
         Ok(a) => a,
         Err(err) => {
-            eprintln!("{err}");
+            log_error!("startup", "{err}");
             std::process::exit(1);
         }
     }

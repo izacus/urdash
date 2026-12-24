@@ -1095,6 +1095,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             "--session-idle-secs=3600",
             "-u", "https://cli.example",
             "--insecure-tls",
+            "--log-level", "debug",
         ]
         .into_iter()
         .map(String::from)
@@ -1110,6 +1111,10 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert_eq!(from_cli.session_idle_secs, 3600);
         assert_eq!(from_cli.urbackup_url.as_deref(), Some("https://cli.example"));
         assert!(from_cli.insecure_tls);
+        assert_eq!(from_cli.log_level, urdash::logging::LogLevel::Debug);
+        assert!(Config::parse(&["--log-level".into(), "bogus".into()], |_| None).is_err());
+        assert_eq!(urdash::logging::body_preview("", 100), "<empty, 0 bytes>");
+        assert!(urdash::logging::body_preview("<html>bad gateway</html>", 10).starts_with("<html>bad "));
 
         // Explicitly setting both to "off" leaves zero listeners
         let ParseOutcome::Config(both_off) = Config::parse(
