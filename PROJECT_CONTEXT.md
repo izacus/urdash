@@ -9,7 +9,7 @@ Build a modern, well-structured, responsive web UI for **UrBackup Server (tested
 
 UrBackup's built-in web UI is a legacy client-side SPA (Bootstrap 3, jQuery, DataTables, jqPlot) that communicates exclusively with the server over HTTP JSON RPC:
 
-- **Endpoint**: `POST /x?a=<action>` (`Content-Type: application/json; charset=UTF-8`, `X-Requested-With: XMLHttpRequest`)
+- **Endpoint**: `POST /x?a=<action>` (`Content-Type: application/x-www-form-urlencoded`, `X-Requested-With: XMLHttpRequest`; responds with JSON)
 - **Authentication**: Challenge-response login (`a=salt` → password hashing → `a=login` → returns `ses` session token passed on subsequent requests). In the native UI, `ses` is held only in JS memory, so full page reloads drop the session.
 - **Observed RPC Actions**:
   - `a=status` — Client list (`id`, `uid`, `name`, `groupname`, `ip`, `online`, `lastseen`, `lastbackup`, `lastbackup_image`, `file_ok`, `image_ok`, `image_disabled`, `os_simple`, `os_version_string`, `client_version_string`, `processes`), user capability flags (`admin`, `allow_add_client`, `remove_client`), `server_identity`, `server_pubkey`, `client_downloads`.
@@ -20,6 +20,24 @@ UrBackup's built-in web UI is a legacy client-side SPA (Bootstrap 3, jQuery, Dat
   - `a=usage`, `a=usagegraph`, `a=piegraph` — Storage usage table, time-series usage data (`day`/`month`/`year`), and per-client storage allocation.
   - `a=settings` — Scoped configuration reads/writes (`Server`, `Group`, `Client`, `Mail`, `LDAP/AD`).
   - `a=users` — User accounts and domain-level ACL rights.
+
+### Verified UrBackup 2.5.39 Wire Protocol Quirks & Learnings
+- **Form-encoded POSTs, JSON responses**: Sending `application/json` bodies causes UrBackup 2.5.39 to ignore form fields (including `ses`) and reply with `{"error": 1}` ("session expired"). Always send `application/x-www-form-urlencoded`.
+- **Login hashing (raw 16-byte MD5 into PBKDF2)**: When `a=salt` returns `pbkdf2_rounds` (> 0):
+  1. `raw_md5 = MD5(salt + password)` — **raw 16-byte digest**, NOT lowercase hex!
+  2. `pw_hex = hex(PBKDF2-HMAC-SHA256(raw_md5, salt, pbkdf2_rounds, 32))`
+  3. `final_hash = hex(MD5(rnd + pw_hex))`
+  Sending hex MD5 into PBKDF2 fails with `{"api_version": 2, "error": 2}`.
+- **Error codes**: `error: 1` = session expired / unauthenticated; `error: 2` = invalid username or password.
+- **Indexing state in `a=progress`**: When a client is indexing files before transfer starts, UrBackup reports `pcdone: -1` (negative value); UI should render an indeterminate "Indexing…" state rather than `0%`.
+- **Activity flags in `a=progress` (`lastacts[]`)**: Recent activities use flexible bool/int flags (`del`, `image`, `incremental`, `restore`, `resumed`) and may report positive `size_bytes` even on deletions (`del == true`), so UI should negate/display reclaimed deltas when `del` is set. Some rows omit `clientid` and must be matched to clients by `name`.
+- **Logs default to Errors-only**: `a=logs` defaults to `ll=2` (Errors only), hiding clean incremental/full backups. Explicitly pass `ll=0` to fetch all log levels (Infos + Warnings + Errors). Summary rows omit `clientid` (match by `name`), and `logid=<id>` detail responses return newline-delimited `<level>-<unix_ts>-<message>` blobs (and omit `id`).
+- **Storage usage (`a=usage`)**: Byte fields (`files`, `images`, `used`) can be serialized as scientific-notation floats (e.g. `8.58134e+10`), and rows may omit `id` (match by `name`). Recalculation is triggered via `a=usage` with `recalc=1`.
+- **File browser (`a=backups&sa=files`)**: Modification timestamp is sent as `"mod"` (not just `"lm"`), alongside optional `"creat"` and `"access"` Unix timestamps.
+- **Snapshot deletion (`a=backups&sa=backups`)**: File snapshots use `delete_now=<backup_id>`; image snapshots use `delete_now_image=<backup_id>`.
+- **Downloads (`GET /x?a=download`)**: Require `clientid`, `backupid`, `path`, optional `zip=1`, and `ses`. Proxy downloads through the BFF so `ses` is never exposed in browser URLs or history.
+- **Server settings (`a=settings&sa=general`)**: Global soft quota is stored in `global_soft_fs_quota` as a string (e.g. `"800G"`, `"95%"`, or empty/unlimited), alongside `backupfolder`, `max_sim_backups`, and `cleanup_window`. Groups are created/removed via `a=settings` with `sa=groupadd` / `sa=groupremove`.
+- **Flexible JSON types**: Booleans are frequently returned as `0`/`1`, `"true"`/`"false"`, or JSON booleans; timestamps as integer/float/string Unix seconds. Deserializers must accept all variants.
 
 ### External Deployment Architectures (No UrBackup Modifications Required)
 1. **Reverse Proxy + Static SPA**: Serve the new SPA via Nginx/Caddy/Traefik and proxy `/x` (and download paths) to UrBackup on the same origin (avoids CORS, streams downloads natively; SPA implements the salt/login handshake and persists `ses`).
