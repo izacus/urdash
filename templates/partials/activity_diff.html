@@ -36,10 +36,20 @@
     </div>
   {% else if let Some(d) = diff %}
     {% if !d.note.is_empty() %}
-    <div class="diff-notice">
-      <span>{{ d.note }}</span>
-      {% if d.omitted_entries > 0 %}
-        <span class="mono"> ({{ d.omitted_entries }} additional rows omitted)</span>
+    <div class="diff-notice" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div>
+        <span>{{ d.note }}</span>
+        {% if d.omitted_entries > 0 %}
+          <span class="mono"> ({{ d.omitted_entries }} additional rows omitted)</span>
+        {% endif %}
+      </div>
+      {% if d.truncated && !d.is_deep %}
+        <button
+          type="button"
+          class="btn btn-sm"
+          data-activity-diff-deep="/activities/{{ activity_id }}/diff?deep=1"
+          title="Scan up to 10,000 folders / depth 20 (60s budget)"
+        >Scan deeper</button>
       {% endif %}
     </div>
     {% endif %}

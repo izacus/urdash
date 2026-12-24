@@ -38,13 +38,28 @@ pub struct DiffLimits {
 impl Default for DiffLimits {
     fn default() -> Self {
         Self {
-            max_dirs: 500,
-            max_depth: 6,
-            max_duration: Duration::from_secs(10),
-            concurrency: 10,
+            max_dirs: 2_000,
+            max_depth: 10,
+            max_duration: Duration::from_secs(20),
+            concurrency: 12,
             rollup_threshold: 15,
             display_depth: 4,
             max_display_rows: 300,
+        }
+    }
+}
+
+impl DiffLimits {
+    /// Extended limits used when the user explicitly clicks "Scan deeper" on a truncated diff.
+    pub fn deep() -> Self {
+        Self {
+            max_dirs: 10_000,
+            max_depth: 20,
+            max_duration: Duration::from_secs(60),
+            concurrency: 16,
+            rollup_threshold: 15,
+            display_depth: 4,
+            max_display_rows: 500,
         }
     }
 }
@@ -134,6 +149,7 @@ pub struct BackupDiffResult {
     pub truncated: bool,
     pub truncated_dirs: usize,
     pub omitted_entries: usize,
+    pub is_deep: bool,
     pub note: String,
 }
 
@@ -351,7 +367,7 @@ fn compare_dir_entries(
     target_entries: &[FileEntry],
     base_entries: &[FileEntry],
     raw_changes: &mut Vec<RawFileChange>,
-    next_dirs: &mut Vec<(String, WalkMode)>,
+    next_dirs: &mut Vec<(String, WalkMode, bool)>,
 ) {
     let mut target_map: HashMap<&str, &FileEntry> = HashMap::with_capacity(target_entries.len());
     for e in target_entries {
@@ -366,7 +382,7 @@ fn compare_dir_entries(
         match base_map.get(name) {
             None => {
                 if t.is_dir {
-                    next_dirs.push((t.path.clone(), WalkMode::TargetOnly));
+                    next_dirs.push((t.path.clone(), WalkMode::TargetOnly, true));
                 } else {
                     raw_changes.push(RawFileChange {
                         path: t.path.clone(),
@@ -378,7 +394,11 @@ fn compare_dir_entries(
             }
             Some(b) => match (t.is_dir, b.is_dir) {
                 (true, true) => {
-                    next_dirs.push((t.path.clone(), WalkMode::Both));
+                    let dir_mtime_changed = match (t.modified_ts, b.modified_ts) {
+                        (Some(tm), Some(bm)) => tm != bm,
+                        _ => t.modified != b.modified,
+                    };
+                    next_dirs.push((t.path.clone(), WalkMode::Both, dir_mtime_changed));
                 }
                 (true, false) => {
                     raw_changes.push(RawFileChange {
@@ -387,10 +407,10 @@ fn compare_dir_entries(
                         size_bytes: b.size_bytes,
                         delta_bytes: -b.size_bytes,
                     });
-                    next_dirs.push((t.path.clone(), WalkMode::TargetOnly));
+                    next_dirs.push((t.path.clone(), WalkMode::TargetOnly, true));
                 }
                 (false, true) => {
-                    next_dirs.push((b.path.clone(), WalkMode::BaseOnly));
+                    next_dirs.push((b.path.clone(), WalkMode::BaseOnly, true));
                     raw_changes.push(RawFileChange {
                         path: t.path.clone(),
                         kind: FileChangeKind::Added,
@@ -420,7 +440,7 @@ fn compare_dir_entries(
     for (name, b) in &base_map {
         if !target_map.contains_key(name) {
             if b.is_dir {
-                next_dirs.push((b.path.clone(), WalkMode::BaseOnly));
+                next_dirs.push((b.path.clone(), WalkMode::BaseOnly, true));
             } else {
                 raw_changes.push(RawFileChange {
                     path: b.path.clone(),
@@ -433,6 +453,15 @@ fn compare_dir_entries(
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct TruncationStats {
+    hit_depth_limit: bool,
+    hit_dir_limit: bool,
+    hit_time_limit: bool,
+    skipped_shared_dirs: usize,
+    is_deep: bool,
+}
+
 /// Collapses dense or deep folder changes into compact folder summary rows (path + file count + size),
 /// computes per-folder net size changes sorted by largest impact, and enforces `limits.max_display_rows`.
 fn finalize_diff(
@@ -441,7 +470,7 @@ fn finalize_diff(
     base: Option<&BackupSnapshot>,
     raw_changes: Vec<RawFileChange>,
     truncated_dirs_list: Vec<TruncatedDir>,
-    skipped_shared_dirs: usize,
+    stats: TruncationStats,
     dirs_scanned: usize,
     limits: DiffLimits,
 ) -> BackupDiffResult {
@@ -640,13 +669,28 @@ fn finalize_diff(
         entries.truncate(limits.max_display_rows);
     }
 
-    let truncated_dirs = truncated_changed_dirs + skipped_shared_dirs;
+    let truncated_dirs = truncated_changed_dirs + stats.skipped_shared_dirs;
     let truncated = truncated_dirs > 0 || omitted_entries > 0;
     let note = if base.is_none() {
         "Initial baseline snapshot (no earlier file backup to compare against — showing files captured in this backup).".into()
     } else if truncated {
+        let mut reasons: Vec<String> = Vec::new();
+        if stats.hit_time_limit {
+            reasons.push(format!("{}s time limit", limits.max_duration.as_secs()));
+        }
+        if stats.hit_dir_limit {
+            reasons.push(format!("{} folder limit", limits.max_dirs));
+        }
+        if stats.hit_depth_limit {
+            reasons.push(format!("depth {} limit", limits.max_depth));
+        }
+        let reason_str = if reasons.is_empty() {
+            "safety limits".to_string()
+        } else {
+            reasons.join(", ")
+        };
         format!(
-            "Scanned {dirs_scanned} folders within safety limits; {truncated_dirs} deeper or remaining folder(s) were not scanned."
+            "Scanned {dirs_scanned} folders (stopped at {reason_str}); {truncated_dirs} deeper or remaining folder(s) were not scanned."
         )
     } else {
         String::new()
@@ -675,6 +719,7 @@ fn finalize_diff(
         truncated,
         truncated_dirs,
         omitted_entries,
+        is_deep: stats.is_deep,
         note,
     }
 }
@@ -690,8 +735,9 @@ pub async fn compute_snapshot_diff_live(
 ) -> Result<BackupDiffResult, ApiError> {
     let start = Instant::now();
     let sem = Arc::new(Semaphore::new(limits.concurrency.max(1)));
-    let mut queue: VecDeque<(String, WalkMode)> = VecDeque::new();
-    queue.push_back((
+    let mut priority_queue: VecDeque<(String, WalkMode)> = VecDeque::new();
+    let mut normal_queue: VecDeque<(String, WalkMode)> = VecDeque::new();
+    priority_queue.push_back((
         String::new(),
         if base.is_some() {
             WalkMode::Both
@@ -702,14 +748,19 @@ pub async fn compute_snapshot_diff_live(
 
     let mut raw_changes: Vec<RawFileChange> = Vec::new();
     let mut truncated_dirs: Vec<TruncatedDir> = Vec::new();
-    let mut skipped_shared_dirs = 0usize;
+    let mut stats = TruncationStats {
+        is_deep: limits.max_dirs >= DiffLimits::deep().max_dirs,
+        ..TruncationStats::default()
+    };
     let mut dirs_scanned = 0usize;
 
-    while !queue.is_empty() {
-        if dirs_scanned >= limits.max_dirs || start.elapsed() >= limits.max_duration {
-            // Drain remaining queued dirs: only genuinely Added/Removed dirs are emitted;
-            // shared unscanned dirs are counted in `skipped_shared_dirs` so we don't emit fake Modified rows.
-            while let Some((path, mode)) = queue.pop_front() {
+    while !priority_queue.is_empty() || !normal_queue.is_empty() {
+        let hit_dir = dirs_scanned >= limits.max_dirs;
+        let hit_time = start.elapsed() >= limits.max_duration;
+        if hit_dir || hit_time {
+            stats.hit_dir_limit |= hit_dir;
+            stats.hit_time_limit |= hit_time;
+            for (path, mode) in priority_queue.drain(..).chain(normal_queue.drain(..)) {
                 if !path.is_empty() {
                     match mode {
                         WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
@@ -720,19 +771,20 @@ pub async fn compute_snapshot_diff_live(
                             path,
                             kind: FileChangeKind::Removed,
                         }),
-                        WalkMode::Both => skipped_shared_dirs += 1,
+                        WalkMode::Both => stats.skipped_shared_dirs += 1,
                     }
                 }
             }
             break;
         }
 
-        // Take a batch up to concurrency and remaining dir budget
+        // Take a batch up to concurrency and remaining dir budget, draining priority folders first
         let remaining_budget = limits.max_dirs.saturating_sub(dirs_scanned);
-        let batch_size = queue.len().min(limits.concurrency.max(1)).min(remaining_budget);
+        let total_queued = priority_queue.len() + normal_queue.len();
+        let batch_size = total_queued.min(limits.concurrency.max(1)).min(remaining_budget);
         let mut batch = Vec::with_capacity(batch_size);
         for _ in 0..batch_size {
-            if let Some(item) = queue.pop_front() {
+            if let Some(item) = priority_queue.pop_front().or_else(|| normal_queue.pop_front()) {
                 batch.push(item);
             }
         }
@@ -790,8 +842,9 @@ pub async fn compute_snapshot_diff_live(
             let mut next_dirs = Vec::new();
             compare_dir_entries(&target_entries, &base_entries, &mut raw_changes, &mut next_dirs);
 
-            for (sub_path, sub_mode) in next_dirs {
+            for (sub_path, sub_mode, is_priority) in next_dirs {
                 if depth_of(&sub_path) > limits.max_depth {
+                    stats.hit_depth_limit = true;
                     match sub_mode {
                         WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
                             path: sub_path,
@@ -801,13 +854,12 @@ pub async fn compute_snapshot_diff_live(
                             path: sub_path,
                             kind: FileChangeKind::Removed,
                         }),
-                        WalkMode::Both => skipped_shared_dirs += 1,
+                        WalkMode::Both => stats.skipped_shared_dirs += 1,
                     }
-                } else if sub_mode != WalkMode::Both {
-                    // Prioritize genuinely added/removed folders so their file counts & sizes are summed first
-                    queue.push_front((sub_path, sub_mode));
+                } else if is_priority {
+                    priority_queue.push_back((sub_path, sub_mode));
                 } else {
-                    queue.push_back((sub_path, sub_mode));
+                    normal_queue.push_back((sub_path, sub_mode));
                 }
             }
         }
@@ -819,7 +871,7 @@ pub async fn compute_snapshot_diff_live(
         base,
         raw_changes,
         truncated_dirs,
-        skipped_shared_dirs,
+        stats,
         dirs_scanned,
         limits,
     ))
@@ -833,8 +885,9 @@ pub fn compute_snapshot_diff_mock(
     base: Option<&BackupSnapshot>,
     limits: DiffLimits,
 ) -> BackupDiffResult {
-    let mut queue: VecDeque<(String, WalkMode)> = VecDeque::new();
-    queue.push_back((
+    let mut priority_queue: VecDeque<(String, WalkMode)> = VecDeque::new();
+    let mut normal_queue: VecDeque<(String, WalkMode)> = VecDeque::new();
+    priority_queue.push_back((
         String::new(),
         if base.is_some() {
             WalkMode::Both
@@ -845,11 +898,18 @@ pub fn compute_snapshot_diff_mock(
 
     let mut raw_changes: Vec<RawFileChange> = Vec::new();
     let mut truncated_dirs: Vec<TruncatedDir> = Vec::new();
-    let mut skipped_shared_dirs = 0usize;
+    let mut stats = TruncationStats {
+        is_deep: limits.max_dirs >= DiffLimits::deep().max_dirs,
+        ..TruncationStats::default()
+    };
     let mut dirs_scanned = 0usize;
 
-    while let Some((path, mode)) = queue.pop_front() {
+    while let Some((path, mode)) = priority_queue
+        .pop_front()
+        .or_else(|| normal_queue.pop_front())
+    {
         if dirs_scanned >= limits.max_dirs {
+            stats.hit_dir_limit = true;
             if !path.is_empty() {
                 match mode {
                     WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
@@ -860,7 +920,7 @@ pub fn compute_snapshot_diff_mock(
                         path,
                         kind: FileChangeKind::Removed,
                     }),
-                    WalkMode::Both => skipped_shared_dirs += 1,
+                    WalkMode::Both => stats.skipped_shared_dirs += 1,
                 }
             }
             continue;
@@ -883,8 +943,9 @@ pub fn compute_snapshot_diff_mock(
         let mut next_dirs = Vec::new();
         compare_dir_entries(&target_entries, &base_entries, &mut raw_changes, &mut next_dirs);
 
-        for (sub_path, sub_mode) in next_dirs {
+        for (sub_path, sub_mode, is_priority) in next_dirs {
             if depth_of(&sub_path) > limits.max_depth {
+                stats.hit_depth_limit = true;
                 match sub_mode {
                     WalkMode::TargetOnly => truncated_dirs.push(TruncatedDir {
                         path: sub_path,
@@ -894,12 +955,12 @@ pub fn compute_snapshot_diff_mock(
                         path: sub_path,
                         kind: FileChangeKind::Removed,
                     }),
-                    WalkMode::Both => skipped_shared_dirs += 1,
+                    WalkMode::Both => stats.skipped_shared_dirs += 1,
                 }
-            } else if sub_mode != WalkMode::Both {
-                queue.push_front((sub_path, sub_mode));
+            } else if is_priority {
+                priority_queue.push_back((sub_path, sub_mode));
             } else {
-                queue.push_back((sub_path, sub_mode));
+                normal_queue.push_back((sub_path, sub_mode));
             }
         }
     }
@@ -910,7 +971,7 @@ pub fn compute_snapshot_diff_mock(
         base,
         raw_changes,
         truncated_dirs,
-        skipped_shared_dirs,
+        stats,
         dirs_scanned,
         limits,
     )
@@ -1017,7 +1078,16 @@ mod tests {
             rollup_threshold: 15,
             ..DiffLimits::default()
         };
-        let diff = finalize_diff(1, &target, Some(&base), raw, Vec::new(), 0, 5, limits);
+        let diff = finalize_diff(
+            1,
+            &target,
+            Some(&base),
+            raw,
+            Vec::new(),
+            TruncationStats::default(),
+            5,
+            limits,
+        );
         assert_eq!(diff.added_files, 25);
         assert_eq!(diff.added_bytes, 25 * 1024);
         assert_eq!(diff.entries.len(), 1);

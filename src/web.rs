@@ -488,6 +488,11 @@ struct ActivityDetailQuery {
     level: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+struct ActivityDiffQuery {
+    deep: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct LogsQuery {
     log: Option<u64>,
@@ -2060,6 +2065,7 @@ async fn activity_diff_partial(
     State(state): State<Arc<AppState>>,
     Path(id): Path<u64>,
     headers: HeaderMap,
+    Query(q): Query<ActivityDiffQuery>,
 ) -> Response {
     let ctx = match resolve_context(&state, &headers).await {
         Ok(c) => c,
@@ -2070,6 +2076,15 @@ async fn activity_diff_partial(
         return (StatusCode::NOT_FOUND, "Activity not found").into_response();
     };
     let client_id = activity.client_id;
+    let is_deep = matches!(
+        q.deep.as_deref(),
+        Some("1") | Some("true") | Some("yes")
+    );
+    let limits = if is_deep {
+        DiffLimits::deep()
+    } else {
+        DiffLimits::default()
+    };
 
     let mut diff = None;
     let mut diff_unavailable_reason = String::new();
@@ -2085,7 +2100,11 @@ async fn activity_diff_partial(
                 Ok(snaps) => {
                     if let Some((target, base)) = find_target_and_base_snapshots(&activity, &snaps) {
                         let cache_key = (client_id, target.id, base.as_ref().map(|b| b.id));
-                        if let Some(cached) = state.diff_cache.get(cache_key) {
+                        let cached_usable = state
+                            .diff_cache
+                            .get(cache_key)
+                            .filter(|c| !is_deep || c.is_deep || !c.truncated);
+                        if let Some(cached) = cached_usable {
                             diff = Some(cached);
                         } else {
                             match compute_snapshot_diff_live(
@@ -2094,7 +2113,7 @@ async fn activity_diff_partial(
                                 client_id,
                                 &target,
                                 base.as_ref(),
-                                DiffLimits::default(),
+                                limits,
                             )
                             .await
                             {
@@ -2132,7 +2151,7 @@ async fn activity_diff_partial(
                 client,
                 &target,
                 base.as_ref(),
-                DiffLimits::default(),
+                limits,
             ));
         } else {
             diff_unavailable_reason = "Client record not found for snapshot comparison.".into();

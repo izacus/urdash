@@ -875,44 +875,69 @@
       }
     }
 
+    function fetchActivityDiff(url) {
+      if (!url || !Core.isSafeInternalUrl(url)) return;
+      startProgress();
+      fetch(url, {
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+        cache: "no-store",
+      })
+        .then((res) => {
+          if (res.status === 401 || (res.redirected && res.url.includes("/login"))) {
+            window.location.href = "/login";
+            return null;
+          }
+          if (!res.ok) throw new Error("Diff fetch failed");
+          return res.text();
+        })
+        .then((html) => {
+          if (!html) return;
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const fresh = doc.getElementById("activity-diff-panel");
+          const cur = document.getElementById("activity-diff-panel");
+          if (fresh && cur) {
+            cur.replaceWith(fresh);
+            localizeDates(fresh);
+            wireActivityDiffPanel(fresh);
+          }
+        })
+        .catch(() => {
+          const cur = document.getElementById("activity-diff-panel");
+          if (cur) {
+            cur.classList.remove("is-busy");
+            cur.removeAttribute("aria-busy");
+            const body = cur.querySelector(".card-pad");
+            if (body) {
+              body.textContent = "Could not load changed files from UrBackup Server.";
+            }
+          }
+        })
+        .finally(() => {
+          stopProgress();
+        });
+    }
+
     const diffPanel = document.getElementById("activity-diff-panel");
     if (diffPanel) {
       wireActivityDiffPanel(diffPanel);
       const diffUrl = diffPanel.getAttribute("data-activity-diff-url");
-      if (diffUrl && Core.isSafeInternalUrl(diffUrl)) {
-        fetch(diffUrl, {
-          headers: { "X-Requested-With": "XMLHttpRequest" },
-          cache: "no-store",
-        })
-          .then((res) => {
-            if (res.status === 401 || (res.redirected && res.url.includes("/login"))) {
-              window.location.href = "/login";
-              return null;
-            }
-            if (!res.ok) throw new Error("Diff fetch failed");
-            return res.text();
-          })
-          .then((html) => {
-            if (!html) return;
-            const doc = new DOMParser().parseFromString(html, "text/html");
-            const fresh = doc.getElementById("activity-diff-panel");
-            const cur = document.getElementById("activity-diff-panel");
-            if (fresh && cur) {
-              cur.replaceWith(fresh);
-              localizeDates(fresh);
-              wireActivityDiffPanel(fresh);
-            }
-          })
-          .catch(() => {
-            const cur = document.getElementById("activity-diff-panel");
-            if (cur) {
-              const body = cur.querySelector(".card-pad");
-              if (body) {
-                body.textContent = "Could not load changed files from UrBackup Server.";
-              }
-            }
-          });
+      if (diffUrl) {
+        fetchActivityDiff(diffUrl);
       }
     }
+
+    document.addEventListener("click", (e) => {
+      const deepBtn = e.target.closest("[data-activity-diff-deep]");
+      if (!deepBtn || deepBtn.disabled) return;
+      const url = deepBtn.getAttribute("data-activity-diff-deep");
+      const panel = document.getElementById("activity-diff-panel");
+      if (panel && url && Core.isSafeInternalUrl(url)) {
+        deepBtn.disabled = true;
+        setButtonLoading(deepBtn, "Scanning deeper…");
+        panel.classList.add("is-busy");
+        panel.setAttribute("aria-busy", "true");
+        fetchActivityDiff(url);
+      }
+    });
   });
 })();
