@@ -6,72 +6,27 @@ A fast, single-binary, responsive external web UI for **UrBackup Server (tested 
 
 ## Features
 - Single Rust binary (~10 MB multi-arch `amd64`/`arm64` distroless Docker image, zero runtime dependencies)
-- HTTP (`:3000`) and self-signed HTTPS (`:3443`) served simultaneously
+- HTTP (`:3000`) and self-signed HTTPS (`:3443`) served simultaneously (each independently toggleable)
 - Persistent `HttpOnly` sessions using UrBackup's challenge-response auth (30-min sliding idle TTL)
 - Live Dashboard & Activities auto-refresh (1s while jobs run, 3s when idle) with client indexing indicators
-- Bulk and per-client file/image backups, job stop, snapshot browser/delete, file/folder restore, and proxied `.ZIP` downloads
-- In-place Log Inspector, per-client 14-day storage sparklines, and 3-tier Settings (`Server`, `Groups`, `Clients`)
-- Responsive Light / Dark / Auto UI with `Ctrl + K` quick jump and locale-aware dates
+- Grouped Fleet & Client tables, multi-select bulk backups (Incr/Full File & Image), job stop, snapshot browser/delete, file/folder restore, and proxied `.ZIP`/file downloads
+- Paginated Logs with in-place Log Inspector, per-client 14-day storage sparklines, and 3-tier Settings (`Server`, `Groups`, `Clients`)
+- Responsive WCAG AA Light / Dark / Auto UI with `Ctrl + K` quick jump and locale-aware dates
 - Stateless offline mock mode when `URDASH_URBACKUP_URL` is unset
 
 ---
 
-## Quick Start
+## Production Deployment
 
-### Build from Source
-```bash
-cargo build --release
-```
+### Option 1: Docker Compose (Recommended)
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GitHub Container Registry (`ghcr.io/izacus/urdash:latest`).
 
-### Run in Mock Mode
-```bash
-./target/release/urdash --bind 127.0.0.1:3000 --https-bind 127.0.0.1:3443
-# UrDash listening on http://127.0.0.1:3000 AND https://127.0.0.1:3443 (self-signed TLS, session idle TTL 1800s)
-```
-
-### Run Against a Live UrBackup Server
-
-**Using CLI flags (works identically on Linux, macOS, and Windows):**
-```bash
-./target/release/urdash \
-  --urbackup-url https://backup.example.com \
-  --bind 0.0.0.0:3000 \
-  --https-bind 0.0.0.0:3443 \
-  --tls-hosts urdash.lan,192.168.1.10
-```
-
-**Using environment variables (PowerShell):**
-```powershell
-$env:URDASH_URBACKUP_URL = "https://backup.example.com"
-$env:URDASH_BIND = "0.0.0.0:3000"
-$env:URDASH_HTTPS_BIND = "0.0.0.0:3443"
-$env:URDASH_TLS_HOSTS = "urdash.lan,192.168.1.10"
-.\target\release\urdash.exe
-```
-
-Then open `https://<host>:3443/login` (or `http://<host>:3000/login`) and sign in with your UrBackup credentials.
-
----
-
-## Docker (amd64 & arm64)
-
-Multi-arch images (`linux/amd64`, `linux/arm64`) are built automatically via GitHub Actions and published to GitHub Container Registry (`ghcr.io`):
-
-```bash
-docker run -d --name urdash \
-  --restart unless-stopped \
-  -p 3000:3000 \
-  -p 3443:3443 \
-  -e URDASH_URBACKUP_URL="https://backup.example.com" \
-  -e URDASH_TLS_HOSTS="urdash.lan,192.168.1.10" \
-  ghcr.io/izacus/urdash:latest
-```
-
-**Docker Compose:**
+**Standalone (HTTP + self-signed HTTPS):**
 ```yaml
 services:
   urdash:
     image: ghcr.io/izacus/urdash:latest
+    container_name: urdash
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -82,17 +37,62 @@ services:
       # URDASH_INSECURE_TLS: "true" # if upstream uses a self-signed cert
 ```
 
-Or build locally:
-```bash
-docker build -t urdash .
-docker run --rm -p 3000:3000 -p 3443:3443 -e URDASH_URBACKUP_URL="https://backup.example.com" urdash
+**Behind a TLS-terminating Reverse Proxy (e.g. Nginx / Caddy / Traefik) alongside host-networked UrBackup:**
+```yaml
+services:
+  urdash:
+    image: ghcr.io/izacus/urdash:latest
+    container_name: urdash
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      URDASH_URBACKUP_URL: "http://host.docker.internal:55414"
+      URDASH_HTTPS_BIND: "off"
+      URDASH_TRUSTED_PROXIES: "127.0.0.1,172.16.0.0/12"
 ```
+Proxy plain HTTP from Nginx/Caddy to `http://<docker-host>:3000` and forward `Host` and `X-Forwarded-Proto`.
+
+### Option 2: `docker run`
+```bash
+docker run -d --name urdash \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -p 3443:3443 \
+  -e URDASH_URBACKUP_URL="https://backup.example.com" \
+  -e URDASH_TLS_HOSTS="urdash.lan,192.168.1.10" \
+  ghcr.io/izacus/urdash:latest
+```
+
+### Option 3: Prebuilt Release Binary
+Download the static `linux-amd64` or `linux-arm64` binary from [GitHub Releases](https://github.com/izacus/urdash/releases) and run with CLI flags or environment variables:
+
+```bash
+./urdash \
+  --urbackup-url https://backup.example.com \
+  --bind 0.0.0.0:3000 \
+  --https-bind 0.0.0.0:3443 \
+  --tls-hosts urdash.lan,192.168.1.10
+```
+
+**Windows (PowerShell):**
+```powershell
+$env:URDASH_URBACKUP_URL = "https://backup.example.com"
+$env:URDASH_BIND = "0.0.0.0:3000"
+$env:URDASH_HTTPS_BIND = "0.0.0.0:3443"
+$env:URDASH_TLS_HOSTS = "urdash.lan,192.168.1.10"
+.\urdash.exe
+```
+
+Open `https://<host>:3443/login` (or `http://<host>:3000/login`) and sign in with your UrBackup credentials.
 
 ---
 
 ## Configuration (Environment Variables & CLI Flags)
 
-Every environment variable can also be passed as a CLI flag (CLI flags take precedence over environment variables; run `urdash --help` for full usage). Omitting either bind disables that protocol; omitting both prints a warning and exits.
+All environment variables start with `URDASH_` and can also be passed as CLI flags (CLI flags take precedence; run `urdash --help` for usage). Omitting either bind disables that protocol; omitting both logs a warning and exits.
 
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ Every environment variable can also be passed as a CLI flag (CLI flags take prec
 | `URDASH_HTTPS_BIND` | `--https-bind <ADDR>` | *(unset; `0.0.0.0:3443` in Docker)* | HTTPS listen address and port with auto-generated self-signed cert (unset or `off` to disable HTTPS). |
 | `URDASH_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely. |
 | `URDASH_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames or IP addresses added as SANs to the auto-generated self-signed TLS certificate. |
-| `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (minimum `60`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
+| `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (`60`–`2592000`). Defaults to 30 minutes to mirror UrBackup Server's upstream session lifetime. |
 | `URDASH_URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.example.com` or `http://127.0.0.1:55414`). When unset, UrDash runs in stateless read-only mock mode. |
 | `URDASH_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
 | `URDASH_LOG` | `-l`, `--log-level <LEVEL>` | `info` | Log verbosity (`off`, `error`, `warn`, `info`, `debug`, `trace`). At `warn`/`error`, upstream HTTP status, final URL, content-type, and body snippets are logged. |
@@ -110,8 +110,47 @@ Every environment variable can also be passed as a CLI flag (CLI flags take prec
 
 ---
 
-## Project Structure
+## Development
 
+### Build from Source
+```bash
+cargo build --release
+```
+
+### Run in Offline Mock Mode
+Omitting `URDASH_URBACKUP_URL` / `--urbackup-url` starts UrDash with a stateless read-only mock dataset (no UrBackup server required):
+
+```bash
+cargo run -- --bind 127.0.0.1:3000 --https-bind 127.0.0.1:3443 --log-level debug
+# UrDash listening on http://127.0.0.1:3000 AND https://127.0.0.1:3443 (self-signed TLS, session idle TTL 1800s)
+```
+
+### Build Docker Image Locally
+```bash
+docker build -t urdash .
+docker run --rm -p 3000:3000 -p 3443:3443 -e URDASH_URBACKUP_URL="https://backup.example.com" urdash
+```
+
+### Running Tests
+```bash
+# Rust unit, upstream API round-trip, HTTPS, CLI, and integration tests
+cargo test
+
+# JavaScript unit tests (uses Node's built-in test runner, zero npm packages)
+node --test tests/js/core.test.js
+```
+
+To run the optional read-only smoke test against a live UrBackup Server:
+```bash
+URDASH_TEST_URL="https://backup.example.com" \
+URDASH_TEST_USER="admin" \
+URDASH_TEST_PASS="your-password" \
+cargo test --test live_upstream -- --nocapture
+```
+
+Both Rust and JavaScript test suites, multi-arch static binary builds, Docker images, and GitHub Releases run from a single workflow in [build.yml](.github/workflows/build.yml).
+
+### Project Structure
 ```text
 src/
   lib.rs                      # Crate module exports
@@ -146,31 +185,11 @@ Dockerfile.prebuilt           # Packages prebuilt CI static binaries into distro
   build.yml                   # Single pipeline: tests -> native amd64/arm64 builds -> Docker & Release
 ```
 
+### Documentation
+- [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) — UrBackup 2.5.39 RPC integration details, architecture, and UI inventory.
+- [REQUIREMENTS.md](REQUIREMENTS.md) — Functional, visual, security, logging, and testing specification.
+
 ---
-
-## Running Tests
-
-```bash
-# Rust unit, upstream API round-trip, HTTPS, CLI, and integration tests
-cargo test
-
-# JavaScript unit tests (uses Node's built-in test runner, zero npm packages)
-node --test tests/js/core.test.js
-```
-
-To run the optional read-only smoke test against a live UrBackup Server:
-```bash
-URDASH_TEST_URL="https://backup.example.com" \
-URDASH_TEST_USER="admin" \
-URDASH_TEST_PASS="your-password" \
-cargo test --test live_upstream -- --nocapture
-```
-
-Both Rust and JavaScript test suites, multi-arch static binary builds, Docker images, and GitHub Releases run from a single workflow in [build.yml](.github/workflows/build.yml).
-
-## Documentation
-- [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) — UrBackup 2.5.39 RPC integration details and UI inventory.
-- [REQUIREMENTS.md](REQUIREMENTS.md) — Functional, visual, security, and testing specification.
 
 ## License
 UrDash is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for the full text.
