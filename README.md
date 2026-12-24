@@ -136,10 +136,10 @@ tests/
   integration.rs              # Full web route, live workflow, restore, security & CLI tests
   live_upstream.rs            # Optional env-gated live UrBackup read-only smoke test
   js/core.test.js             # Zero-dependency Node built-in JS unit test suite
-Dockerfile                    # Multi-stage static musl build -> distroless/static
+Dockerfile                    # Multi-stage static musl build -> distroless/static (local builds)
+Dockerfile.prebuilt           # Packages prebuilt CI static binaries into distroless/static
 .github/workflows/
-  ci.yml                      # Automated Rust + JS tests on push/PR
-  docker.yml                  # Automated multi-arch (amd64/arm64) GHCR container build
+  build.yml                   # Single pipeline: tests -> native amd64/arm64 builds -> Docker & Release
 ```
 
 ---
@@ -162,7 +162,7 @@ URBACKUP_TEST_PASS="your-password" \
 cargo test --test live_upstream -- --nocapture
 ```
 
-Both Rust and JavaScript test suites run automatically on every push and pull request via [ci.yml](.github/workflows/ci.yml).
+Both Rust and JavaScript test suites, multi-arch static binary builds, Docker images, and GitHub Releases run from a single workflow in [build.yml](.github/workflows/build.yml).
 
 ## Documentation
 - [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) — UrBackup 2.5.39 RPC integration details and UI inventory.

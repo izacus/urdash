@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+# Packages prebuilt static musl binaries produced by CI into a ~2 MB distroless image.
+# For local `docker build .` from source, use Dockerfile instead.
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+ARG TARGETOS
+ARG TARGETARCH
+
+COPY dist/${TARGETOS}/${TARGETARCH}/urdash /urdash
+
+ENV URDASH_BIND=0.0.0.0:3000 \
+    URDASH_HTTPS_BIND=0.0.0.0:3443
+
+EXPOSE 3000 3443
+
+ENTRYPOINT ["/urdash"]
