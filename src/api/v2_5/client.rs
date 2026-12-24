@@ -52,7 +52,7 @@ impl UrBackupV25Client {
     pub fn with_options(base_url: impl Into<String>, options: ClientOptions) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         let http = reqwest::Client::builder()
-            .user_agent("UrDash/0.1 (UrBackup 2.5.x client)")
+            .user_agent(concat!("UrDash/", env!("CARGO_PKG_VERSION"), " (UrBackup 2.5.x client)"))
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
