@@ -715,7 +715,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             .oneshot(
                 Request::builder()
                     .uri("/login")
-                    .header("x-forwarded-host", "backup.example.com")
+                    .header(header::HOST, "backup.example.com")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1309,41 +1309,89 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert_eq!(cfg.trusted_proxies.len(), 2);
         assert!(Config::parse(&["--trusted-proxies".into(), "bad/cidr".into()], |_| None).is_err());
 
-        // 3. HTTP middleware rejects untrusted peers with 403 and allows trusted proxy peers
+        // 3. Trusted proxies gate X-Forwarded-Host / X-Forwarded-Proto without 403-blocking other peers
+        let fake = common::fake_urbackup::FakeUrBackup::spawn("secret").await;
+        let client = urdash::api::create_client(&fake.base_url, urdash::api::ServerApiVersion::V2_5);
         let proxies = parse_trusted_proxies("127.0.0.1, 10.0.0.0/8").unwrap();
-        let app = build_app(Arc::new(AppState::mock_only().with_trusted_proxies(proxies)));
+        let app = build_app(Arc::new(
+            AppState::configure(Some(client), 1800, false).with_trusted_proxies(proxies),
+        ));
 
-        // Trusted peer -> 200 OK
-        let mut req_ok = Request::builder().uri("/").body(Body::empty()).unwrap();
+        // Trusted peer -> 200 OK and X-Forwarded-Host is honored
+        let mut req_ok = Request::builder()
+            .uri("/login")
+            .header(header::HOST, "internal:3000")
+            .header("x-forwarded-host", "backup.example.com")
+            .body(Body::empty())
+            .unwrap();
         req_ok.extensions_mut().insert(ConnectInfo(
             "10.0.5.12:43210".parse::<SocketAddr>().unwrap(),
         ));
         let r_ok = app.clone().oneshot(req_ok).await.unwrap();
         assert_eq!(r_ok.status(), StatusCode::OK);
+        let ok_html = String::from_utf8_lossy(&r_ok.into_body().collect().await.unwrap().to_bytes()).to_string();
+        assert!(ok_html.contains("backup.example.com"));
 
-        // Dual-stack IPv4-mapped IPv6 loopback -> 200 OK
-        let mut req_v6 = Request::builder().uri("/").body(Body::empty()).unwrap();
+        // Dual-stack IPv4-mapped IPv6 loopback -> X-Forwarded-Proto: https sets Secure cookie
+        let mut req_v6 = Request::builder()
+            .method(Method::POST)
+            .uri("/login")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("x-forwarded-proto", "https")
+            .body(Body::from("username=admin&password=secret"))
+            .unwrap();
         req_v6.extensions_mut().insert(ConnectInfo(
             "[::ffff:127.0.0.1]:43210".parse::<SocketAddr>().unwrap(),
         ));
         let r_v6 = app.clone().oneshot(req_v6).await.unwrap();
-        assert_eq!(r_v6.status(), StatusCode::OK);
+        assert_eq!(r_v6.status(), StatusCode::SEE_OTHER);
+        assert!(r_v6
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("; Secure"));
 
-        // Untrusted peer -> 403 Forbidden
-        let mut req_bad = Request::builder().uri("/").body(Body::empty()).unwrap();
-        req_bad.extensions_mut().insert(ConnectInfo(
+        // Untrusted peer -> still 200 OK (never 403), but spoofed X-Forwarded-Host is ignored
+        let mut req_untrusted = Request::builder()
+            .uri("/login")
+            .header(header::HOST, "direct.example.com")
+            .header("x-forwarded-host", "spoofed.evil.com")
+            .body(Body::empty())
+            .unwrap();
+        req_untrusted.extensions_mut().insert(ConnectInfo(
             "203.0.113.9:43210".parse::<SocketAddr>().unwrap(),
         ));
-        let r_bad = app.clone().oneshot(req_bad).await.unwrap();
-        assert_eq!(r_bad.status(), StatusCode::FORBIDDEN);
+        let r_untrusted = app.clone().oneshot(req_untrusted).await.unwrap();
+        assert_eq!(r_untrusted.status(), StatusCode::OK);
+        let untrusted_html = String::from_utf8_lossy(
+            &r_untrusted.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(untrusted_html.contains("direct.example.com"));
+        assert!(!untrusted_html.contains("spoofed.evil.com"));
 
-        // Missing ConnectInfo when trusted_proxies is enabled -> 403 Forbidden (fail-closed)
-        let r_missing = app
-            .clone()
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
-            .await
+        // Untrusted peer spoofing X-Forwarded-Proto: https does NOT get a Secure cookie over HTTP
+        let mut req_untrusted_login = Request::builder()
+            .method(Method::POST)
+            .uri("/login")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("x-forwarded-proto", "https")
+            .body(Body::from("username=admin&password=secret"))
             .unwrap();
-        assert_eq!(r_missing.status(), StatusCode::FORBIDDEN);
+        req_untrusted_login.extensions_mut().insert(ConnectInfo(
+            "203.0.113.9:43210".parse::<SocketAddr>().unwrap(),
+        ));
+        let r_ul = app.clone().oneshot(req_untrusted_login).await.unwrap();
+        assert_eq!(r_ul.status(), StatusCode::SEE_OTHER);
+        assert!(!r_ul
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("; Secure"));
     }
 
     #[tokio::test]

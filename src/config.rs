@@ -114,7 +114,7 @@ OPTIONS (CLI flags override environment variables; omit a bind to disable that p
     -u, --urbackup-url <URL>       Upstream UrBackup Server URL (omit for mock mode) [env: URBACKUP_URL]
         --insecure-tls[=BOOL]      Skip TLS verification for upstream UrBackup server [env: URBACKUP_INSECURE_TLS]
     -l, --log-level <LEVEL>        Log verbosity: off|error|warn|info|debug|trace [env: URDASH_LOG] [default: info]
-        --trusted-proxies <CIDRS>  Comma-separated proxy IPs/CIDRs; when set, reject all other peers [env: URDASH_TRUSTED_PROXIES]
+        --trusted-proxies <CIDRS>  Comma-separated proxy IPs/CIDRs trusted for X-Forwarded-* headers [env: URDASH_TRUSTED_PROXIES]
     -h, --help                     Print this help message and exit
     -V, --version                  Print version and exit
 ";

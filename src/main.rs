@@ -65,7 +65,7 @@ async fn main() {
     if !cfg.trusted_proxies.is_empty() {
         log_info!(
             "startup",
-            "Trusted proxy allowlist enabled ({} rule(s)); direct connections from other peers will be rejected with 403",
+            "Trusted proxies configured ({} rule(s)): X-Forwarded-Proto/Host will be honored for matching peers",
             cfg.trusted_proxies.len()
         );
     }

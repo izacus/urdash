@@ -96,25 +96,34 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
 
 async fn security_headers(
     State(state): State<Arc<AppState>>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
-    // When trusted proxies are configured, reject any connection whose TCP peer IP is not allowlisted
-    if !state.trusted_proxies.is_empty() {
-        let peer_ip = req
-            .extensions()
+    // Only trust X-Forwarded-Proto / X-Forwarded-Host when the TCP peer is in URDASH_TRUSTED_PROXIES.
+    // Untrusted peers are still served normally (never 403'd), with forwarded headers stripped to prevent spoofing.
+    let peer_trusted = if state.trusted_proxies.is_empty() {
+        false
+    } else {
+        req.extensions()
             .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip());
-        let allowed = peer_ip
-            .map(|ip| state.trusted_proxies.iter().any(|net| net.contains(ip)))
-            .unwrap_or(false);
-        if !allowed {
-            crate::log_warn!(
+            .map(|ci| state.trusted_proxies.iter().any(|net| net.contains(ci.0.ip())))
+            .unwrap_or(false)
+    };
+    if !peer_trusted {
+        if req.headers().contains_key("x-forwarded-proto")
+            || req.headers().contains_key("x-forwarded-host")
+        {
+            let peer_ip = req
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ci| ci.0.ip());
+            crate::log_debug!(
                 "proxy",
-                "Rejected connection from untrusted peer {:?} (not in URDASH_TRUSTED_PROXIES)",
+                "Ignoring X-Forwarded-* headers from untrusted peer {:?}",
                 peer_ip
             );
-            return (StatusCode::FORBIDDEN, "Untrusted proxy peer rejected").into_response();
+            req.headers_mut().remove("x-forwarded-proto");
+            req.headers_mut().remove("x-forwarded-host");
         }
     }
 

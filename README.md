@@ -104,7 +104,7 @@ Every environment variable can also be passed as a CLI flag (CLI flags take prec
 | `URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset)* | Base URL of the upstream UrBackup Server (e.g. `https://backup.example.com` or `http://127.0.0.1:55414`). When unset, UrDash runs in stateless read-only mock mode. |
 | `URBACKUP_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable HTTPS certificate verification when connecting to the upstream UrBackup Server (e.g. self-signed upstream certificates). Strict TLS verification is enabled by default. |
 | `URDASH_LOG` | `-l`, `--log-level <LEVEL>` | `info` | Log verbosity (`off`, `error`, `warn`, `info`, `debug`, `trace`). At `warn`/`error`, upstream HTTP status, final URL, content-type, and body snippets are logged. |
-| `URDASH_TRUSTED_PROXIES` | `--trusted-proxies <CIDRS>` | *(unset)* | Comma-separated trusted proxy IPs/CIDRs (e.g. `127.0.0.1,172.16.0.0/12`). When set, connections from any other peer IP are rejected with `403 Forbidden`. |
+| `URDASH_TRUSTED_PROXIES` | `--trusted-proxies <CIDRS>` | *(unset)* | Comma-separated proxy IPs/CIDRs (e.g. `127.0.0.1,172.16.0.0/12`). `X-Forwarded-Proto` and `X-Forwarded-Host` are only honored from matching peers (all other peers are still served normally with forwarded headers ignored). |
 | — | `-h`, `--help` | — | Print CLI usage and exit. |
 | — | `-V`, `--version` | — | Print version and exit. |
 
