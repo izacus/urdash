@@ -609,6 +609,44 @@ table.data-table tbody tr:hover { background: var(--bg-hover); }
 table.data-table tbody tr.row-selected { background: var(--accent-soft); }
 table.data-table tbody tr.clickable-row { cursor: pointer; }
 
+table.data-table tbody tr.table-group-row,
+table.data-table tbody tr.table-group-row:hover {
+  background: color-mix(in oklab, var(--bg-subtle) 82%, transparent);
+  cursor: default;
+}
+
+table.data-table tbody tr.table-group-row td {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+
+table.data-table tbody tr.table-group-row:first-child td {
+  border-top: none;
+}
+
+.table-group-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.table-group-count {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+}
+
 .cell-link { font-weight: 600; color: var(--text); }
 .cell-link:hover { color: var(--accent); }
 

@@ -153,6 +153,36 @@ async fn security_headers(
     res
 }
 
+struct ClientGroupSection {
+    name: String,
+    clients: Vec<Client>,
+}
+
+fn group_clients_for_table(clients: &[Client]) -> Vec<ClientGroupSection> {
+    let mut sorted = clients.to_vec();
+    sorted.sort_by(|a, b| {
+        a.group
+            .to_lowercase()
+            .cmp(&b.group.to_lowercase())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    let mut sections: Vec<ClientGroupSection> = Vec::new();
+    for c in sorted {
+        if let Some(sec) = sections
+            .iter_mut()
+            .find(|s| s.name.eq_ignore_ascii_case(&c.group))
+        {
+            sec.clients.push(c);
+        } else {
+            sections.push(ClientGroupSection {
+                name: c.group.clone(),
+                clients: vec![c],
+            });
+        }
+    }
+    sections
+}
+
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct DashboardTemplate<'a> {
@@ -166,7 +196,7 @@ struct DashboardTemplate<'a> {
     clamped_used_pct: f64,
     notice_banner: String,
     active_jobs: &'a [ActiveJob],
-    clients: Vec<Client>,
+    client_groups: Vec<ClientGroupSection>,
     recent_activities: &'a [ActivityItem],
     storage_svg: String,
     trend_start_label: String,
@@ -181,6 +211,7 @@ struct ClientsTemplate<'a> {
     clients_count: usize,
     active_jobs_count: usize,
     bulk_banner: String,
+    client_groups: Vec<ClientGroupSection>,
     clients: &'a [Client],
 }
 
@@ -997,13 +1028,7 @@ async fn dashboard(
         .sum();
     let recent_end = store.activities.len().min(6);
     let (trend_start_label, _, trend_end_label) = trend_labels(&store.storage_series_day);
-    let mut sorted_clients = store.clients.clone();
-    sorted_clients.sort_by(|a, b| {
-        a.group
-            .to_lowercase()
-            .cmp(&b.group.to_lowercase())
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    let client_groups = group_clients_for_table(&store.clients);
 
     HtmlTemplate(DashboardTemplate {
         active_nav: "dashboard",
@@ -1016,7 +1041,7 @@ async fn dashboard(
         clamped_used_pct: store.overview.used_pct.clamp(0.0, 100.0),
         notice_banner: notice_text(q.notice.as_deref()),
         active_jobs: &store.active_jobs,
-        clients: sorted_clients,
+        client_groups,
         recent_activities: &store.activities[..recent_end],
         storage_svg: render_storage_svg(&store.storage_series_day, 130.0, "dashAreaGrad"),
         trend_start_label,
@@ -1059,12 +1084,15 @@ async fn clients(
         _ => notice_text(q.notice.as_deref()),
     };
 
+    let client_groups = group_clients_for_table(&store.clients);
+
     HtmlTemplate(ClientsTemplate {
         active_nav: "clients",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
         bulk_banner,
+        client_groups,
         clients: &store.clients,
     })
     .into_response()

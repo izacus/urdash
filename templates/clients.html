@@ -58,7 +58,6 @@
               <input id="select-all-clients" type="checkbox" aria-label="Select all visible clients" />
             </th>
             <th>Client</th>
-            <th>Group</th>
             <th>Status</th>
             <th>File Backup</th>
             {% if !overview.image_backups_disabled %}<th>Image Backup</th>{% endif %}
@@ -67,8 +66,17 @@
           </tr>
         </thead>
         <tbody>
-          {% for c in clients %}
-          <tr>
+          {% for grp in client_groups %}
+          <tr class="table-group-row" data-group-section="{{ grp.name }}">
+            <td colspan="{% if overview.image_backups_disabled %}6{% else %}7{% endif %}">
+              <div class="table-group-inner">
+                <span>{{ grp.name }}</span>
+                <span class="table-group-count mono">{{ grp.clients.len() }}</span>
+              </div>
+            </td>
+          </tr>
+          {% for c in grp.clients %}
+          <tr data-group-name="{{ c.group }}">
             <td>
               <input
                 type="checkbox"
@@ -87,7 +95,6 @@
                 <span class="mono">{{ c.ip }}</span> · {{ c.os_version }} · <span class="mono">v{{ c.client_version }}</span>
               </div>
             </td>
-            <td><span class="badge badge-neutral">{{ c.group }}</span></td>
             <td class="nowrap">
               {% if c.online %}
                 <span class="badge badge-ok">Online</span>
@@ -136,6 +143,7 @@
               <a href="/clients/{{ c.id }}" class="btn btn-sm btn-primary">Open</a>
             </td>
           </tr>
+          {% endfor %}
           {% endfor %}
         </tbody>
       </table>

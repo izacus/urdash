@@ -585,12 +585,26 @@
           if (!table) return;
           const tbody = table.querySelector("tbody");
           if (!tbody) return;
-          const rows = Array.from(tbody.querySelectorAll("tr:not(.filter-empty-row)"));
-          const matches = Core.matchTableRows(rows.map((r) => r.textContent || ""), el.value);
+          const rows = Array.from(
+            tbody.querySelectorAll("tr:not(.filter-empty-row):not(.table-group-row)")
+          );
+          const matches = Core.matchTableRows(
+            rows.map((r) => `${r.textContent || ""} ${r.getAttribute("data-group-name") || ""}`),
+            el.value
+          );
           let visible = 0;
+          const visibleGroups = new Set();
           rows.forEach((row, idx) => {
             row.style.display = matches[idx] ? "" : "none";
-            if (matches[idx]) visible++;
+            if (matches[idx]) {
+              visible++;
+              const grp = row.getAttribute("data-group-name");
+              if (grp) visibleGroups.add(grp);
+            }
+          });
+          tbody.querySelectorAll("tr.table-group-row").forEach((gr) => {
+            const grpName = gr.getAttribute("data-group-section") || "";
+            gr.style.display = visibleGroups.has(grpName) ? "" : "none";
           });
           let emptyRow = tbody.querySelector(".filter-empty-row");
           if (visible === 0 && rows.length > 0) {

@@ -59,6 +59,12 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         let pi_home_pos = body.find("pi-home").unwrap();
         let laptop_row_pos = body.find("data-href=\"/clients/1\"").unwrap();
         assert!(pi_home_pos < laptop_row_pos, "Linux servers should sort before Windows");
+        // Group section header rows appear on both Dashboard Fleet Status and Clients Hub
+        assert!(body.contains("class=\"table-group-row\" data-group-section=\"Linux servers\""));
+        assert!(body.contains("class=\"table-group-row\" data-group-section=\"Windows\""));
+        let (_, _, clients_html) = get_page("/clients").await;
+        assert!(clients_html.contains("class=\"table-group-row\" data-group-section=\"Linux servers\""));
+        assert!(clients_html.contains("class=\"table-group-row\" data-group-section=\"Windows\""));
     }
 
     #[tokio::test]
