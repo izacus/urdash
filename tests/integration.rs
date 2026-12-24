@@ -1688,6 +1688,42 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         let html_ovr = String::from_utf8_lossy(&r_cli_ovr.into_body().collect().await.unwrap().to_bytes()).to_string();
         assert!(html_ovr.contains("/var/cache/*"));
         assert!(html_ovr.contains("Overridden on LiveWebSrv"));
+        // Mock default patterns must never leak into live mode
+        assert!(!html_ovr.contains("*/node_modules/*"));
+
+        // 5. Resetting an override sends exclude_files.use=2 (without exclude_files because disabled)
+        //    and save_settings injects exclude_files="" so UrBackup's updateClientSettings runs.
+        let r_reset = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "_scope=client&_target=99&exclude_files.use=2&default_dirs=%2Fetc%0A%2Fhome",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_reset.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_reset.headers().get(header::LOCATION).unwrap(),
+            "/settings?scope=client&target=99&saved=ok"
+        );
+        {
+            let calls = fake.calls.lock().unwrap();
+            let last_save = calls
+                .iter()
+                .rev()
+                .find(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("clientsettings_save"))
+                .expect("expected clientsettings_save call");
+            assert_eq!(last_save.1.get("exclude_files.use").map(|s| s.as_str()), Some("2"));
+            assert_eq!(last_save.1.get("exclude_files").map(|s| s.as_str()), Some(""));
+            assert_eq!(last_save.1.get("default_dirs").map(|s| s.as_str()), Some("/etc;/home"));
+        }
     }
 
     #[tokio::test]

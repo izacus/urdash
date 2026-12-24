@@ -441,7 +441,17 @@
         badge.className = `badge badge-${next.badgeKind}`;
       }
 
-      const control = row.querySelector("input, textarea, select");
+      const useInput = row.querySelector("[data-use-input]");
+      if (useInput) {
+        useInput.value = next.overridden ? "1" : "2";
+      }
+
+      const boolFallback = row.querySelector("[data-bool-fallback]");
+      if (boolFallback) {
+        boolFallback.disabled = next.disabled;
+      }
+
+      const control = row.querySelector('input:not([type="hidden"]), textarea, select');
       if (control) {
         control.disabled = next.disabled;
         if (next.restoreValue !== null) {

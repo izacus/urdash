@@ -430,21 +430,39 @@ pub struct RawUser {
     pub rights: Vec<UserRight>,
 }
 
+/// Keys whose values UrBackup 2.5.x tokenizes on `;` (`Tokenize(str, tokens, ";")`).
+pub fn is_semicolon_list_setting(key: &str) -> bool {
+    matches!(
+        key,
+        "exclude_files" | "include_files" | "default_dirs" | "virtual_clients" | "image_letters"
+    )
+}
+
+fn clean_pattern_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| c != '\u{FEFF}' && !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Splits a semicolon- or newline-delimited UrBackup pattern list into clean tokens.
+///
+/// UrBackup's C++ `Tokenize(str, tokens, ";")` splits strictly on `;` with no backslash
+/// escape and without trimming whitespace, so we split on `;`, `\n`, and `\r`, strip ASCII
+/// control characters (including NUL) and UTF-8 BOM, trim each entry, and drop empties.
+/// Guaranteed idempotent with `join_semicolon_patterns`.
 pub fn split_semicolon_patterns(raw: &str) -> Vec<String> {
-    raw.split(';')
-        .map(|s| s.trim())
+    raw.split([';', '\n', '\r'])
+        .map(clean_pattern_token)
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
         .collect()
 }
 
+/// Normalizes a multiline (or pasted semicolon-delimited) textarea value into UrBackup's
+/// canonical `;`-delimited format. Guaranteed idempotent with `split_semicolon_patterns`.
 pub fn join_semicolon_patterns(multiline: &str) -> String {
-    multiline
-        .lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(";")
+    split_semicolon_patterns(multiline).join(";")
 }
 
 pub fn build_rpc_url(base_url: &str, action: &str) -> String {
@@ -557,5 +575,45 @@ mod tests {
             build_rpc_url("https://backup.example.com/", "settings"),
             "https://backup.example.com/x?a=settings"
         );
+    }
+
+    #[test]
+    fn semicolon_pattern_parser_handles_adversarial_corner_cases() {
+        // Pasted semicolon list with spaces & empties in multiline textarea
+        let pasted = "*.tmp; *.log; ; *.bak;\r\n/usr/local/var/urbackup/data/*\r/var/cache/*";
+        let joined = join_semicolon_patterns(pasted);
+        assert_eq!(
+            joined,
+            "*.tmp;*.log;*.bak;/usr/local/var/urbackup/data/*;/var/cache/*"
+        );
+        // Strict round-trip idempotency
+        assert_eq!(join_semicolon_patterns(&joined), joined);
+        assert_eq!(
+            split_semicolon_patterns(&joined),
+            split_semicolon_patterns(pasted)
+        );
+
+        // NUL bytes, control chars, and UTF-8 BOM stripped
+        assert_eq!(
+            join_semicolon_patterns("\u{FEFF}*/cache/*\0\x07\n\x1b*.swp"),
+            "*/cache/*;*.swp"
+        );
+
+        // Windows paths, UNC paths, spaces inside paths, default_dirs pipe/flags, Unicode preserved
+        let complex = "C:\\Program Files\\My App\\*\n*:\\%TEMP%\\*\n\\\\srv\\share\\*\nC:\\Users|Users/optional\n/mnt/študija/*";
+        assert_eq!(
+            join_semicolon_patterns(complex),
+            "C:\\Program Files\\My App\\*;*:\\%TEMP%\\*;\\\\srv\\share\\*;C:\\Users|Users/optional;/mnt/študija/*"
+        );
+
+        // Empty / whitespace / semicolons-only clears the list
+        assert_eq!(join_semicolon_patterns("  ; \r\n ;; \t "), "");
+        assert!(split_semicolon_patterns(";;;  \n").is_empty());
+
+        // All UrBackup semicolon list keys recognized
+        for k in ["exclude_files", "include_files", "default_dirs", "virtual_clients", "image_letters"] {
+            assert!(is_semicolon_list_setting(k));
+        }
+        assert!(!is_semicolon_list_setting("backupfolder"));
     }
 }

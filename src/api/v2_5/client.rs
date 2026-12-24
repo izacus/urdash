@@ -675,6 +675,7 @@ impl UrBackupApi for UrBackupV25Client {
                 req.insert("t_clientid".into(), json!(cid));
             }
         }
+        let mut reset_keys: Vec<String> = Vec::new();
         for (k, v) in updates {
             // Never allow caller-supplied form fields to overwrite reserved UrBackup RPC control keys
             if matches!(
@@ -683,14 +684,40 @@ impl UrBackupApi for UrBackupV25Client {
             ) {
                 continue;
             }
-            let normalized = if k == "exclude_files" || k == "include_files" {
+            if let Some(base_key) = k.strip_suffix(".use") {
+                if let Ok(code) = v.trim().parse::<u8>() {
+                    if (1..=7).contains(&code) && !base_key.is_empty() {
+                        req.insert(k.clone(), Value::String(code.to_string()));
+                        if code == 2 {
+                            reset_keys.push(base_key.to_string());
+                        }
+                    }
+                }
+                continue;
+            }
+            let normalized = if is_semicolon_list_setting(k) {
                 join_semicolon_patterns(v)
             } else {
-                v.clone()
+                v.chars()
+                    .filter(|&c| c != '\u{FEFF}' && !c.is_control())
+                    .collect()
             };
             req.insert(k.clone(), Value::String(normalized));
         }
-        let _: Value = self.rpc_post("settings", Some(ses), req).await?;
+        // UrBackup's updateClientSettings only reads `<key>.use` inside `if (POST.find(key) != end())`.
+        // When a field is reset (disabled in HTML), ensure `<key>` is present alongside `<key>.use=2`.
+        for base_key in reset_keys {
+            req.entry(base_key).or_insert_with(|| Value::String(String::new()));
+        }
+        let val: Value = self.rpc_post("settings", Some(ses), req).await?;
+        if val.get("saved_ok").and_then(|v| v.as_bool()) == Some(false) {
+            crate::log_warn!("urbackup.rpc", "POST settings ({scope:?}) returned saved_ok=false");
+            return Err(ApiError::ServerError("UrBackup server rejected settings update".into()));
+        }
+        if let Some(err_code) = val.get("err").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            crate::log_warn!("urbackup.rpc", "POST settings ({scope:?}) returned err={err_code}");
+            return Err(ApiError::ServerError(format!("UrBackup settings error: {err_code}")));
+        }
         Ok(())
     }
 

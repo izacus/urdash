@@ -111,7 +111,10 @@
         overridden: false,
         disabled: true,
         badgeText: safeInheritedLabel,
-        badgeKind: safeInheritedLabel.includes("Server") ? "neutral" : "info",
+        badgeKind:
+          safeInheritedLabel === "Inherited from Server" || safeInheritedLabel === "Server default"
+            ? "neutral"
+            : "info",
         buttonText: "Override",
         restoreValue: safeInheritedValue,
       };

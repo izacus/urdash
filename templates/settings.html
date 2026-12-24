@@ -195,9 +195,11 @@
               </div>
             </div>
             <div>
+              <input type="hidden" name="{{ f.key }}.use" value="{% if f.is_overridden %}1{% else %}2{% endif %}" data-use-input />
               {% if f.kind == "list" %}
                 <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
               {% else if f.kind == "bool" %}
+                <input type="hidden" name="{{ f.key }}" value="false" data-bool-fallback {% if !f.is_overridden %}disabled{% endif %} />
                 <span style="display:inline-flex;align-items:center;gap:8px">
                   <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} />
                   <span>Enabled</span>

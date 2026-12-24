@@ -752,6 +752,27 @@ fn format_setting_value(raw: String, kind: &str) -> String {
     }
 }
 
+fn clear_mock_setting_defaults(fields: &mut [SettingField]) {
+    for f in fields {
+        f.value.clear();
+        f.inherited_value.clear();
+        f.is_overridden = false;
+        f.source_label = f.inherited_label.clone();
+    }
+}
+
+fn merge_list_sources(parts: &[Option<String>]) -> String {
+    let mut merged: Vec<String> = Vec::new();
+    for part in parts.iter().flatten() {
+        for tok in api::v2_5::dto::split_semicolon_patterns(part) {
+            if !merged.contains(&tok) {
+                merged.push(tok);
+            }
+        }
+    }
+    merged.join("\n")
+}
+
 fn apply_live_settings(
     mut fields: Vec<SettingField>,
     live_map: &serde_json::Map<String, serde_json::Value>,
@@ -766,8 +787,9 @@ fn apply_live_settings(
         };
         if let Some(obj) = v.as_object() {
             // UrBackup 2.5.x returns backup/client settings as nested objects:
-            // { "value": "...", "use": 1|2|4, "value_group": "...", "value_client": "..." }
-            // where use: 1 = c_use_value (overridden), 2 = c_use_group (inherited), 4 = c_use_value_client.
+            // { "value": "...", "use": bitmask, "value_group": "...", "value_client": "..." }
+            // Bitmask: 1 = c_use_value (scope override), 2 = c_use_group (inherited),
+            // 4 = c_use_value_client (client-configured). Combinations (3, 5, 6, 7) merge lists.
             let use_code = obj.get("use").and_then(|u| {
                 u.as_i64()
                     .or_else(|| u.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
@@ -780,41 +802,65 @@ fn apply_live_settings(
                 f.inherited_value = format_setting_value(vg, &f.kind);
             }
 
-            let effective = match use_code {
-                Some(2) => val_group.or(val_own),
-                Some(4) => val_client.or(val_own).or(val_group),
-                _ => val_own.or(val_group),
-            };
-            if let Some(raw) = effective {
-                f.value = format_setting_value(raw, &f.kind);
-            }
-
             if let Some(code) = use_code {
-                match code {
-                    1 => {
-                        f.is_overridden = true;
-                        f.source_label = format!("Overridden on {scope_label}");
+                let use_val = (code & 1) != 0;
+                let use_grp = (code & 2) != 0;
+                let use_cli = (code & 4) != 0;
+                let active_bits = (use_val as u8) + (use_grp as u8) + (use_cli as u8);
+
+                if f.kind == "list" && active_bits > 1 {
+                    let mut sources: Vec<Option<String>> = Vec::new();
+                    if use_grp {
+                        sources.push(val_group.clone());
                     }
-                    2 => {
-                        f.is_overridden = false;
-                        f.source_label = f.inherited_label.clone();
+                    if use_val {
+                        sources.push(val_own.clone());
                     }
-                    4 => {
-                        f.is_overridden = true;
-                        f.source_label = "Configured on client".into();
+                    if use_cli {
+                        sources.push(val_client.clone());
                     }
-                    _ => {}
+                    f.value = merge_list_sources(&sources);
+                } else {
+                    let effective = if use_val {
+                        val_own
+                    } else if use_cli {
+                        val_client.or(val_group)
+                    } else if use_grp {
+                        val_group
+                    } else {
+                        val_own.or(val_group)
+                    };
+                    if let Some(raw) = effective {
+                        f.value = format_setting_value(raw, &f.kind);
+                    }
                 }
+
+                if use_val && (use_grp || use_cli) {
+                    f.is_overridden = true;
+                    f.source_label = format!("Merged on {scope_label}");
+                } else if use_val {
+                    f.is_overridden = true;
+                    f.source_label = format!("Overridden on {scope_label}");
+                } else if use_cli {
+                    f.is_overridden = true;
+                    f.source_label = "Configured on client".into();
+                } else if use_grp {
+                    f.is_overridden = false;
+                    f.source_label = f.inherited_label.clone();
+                }
+            } else if let Some(raw) = val_own.or(val_group) {
+                f.value = format_setting_value(raw, &f.kind);
             }
         } else if let Some(rendered) = json_scalar_to_string(v) {
             f.value = format_setting_value(rendered, &f.kind);
-            // Check UrBackup *_use flag if present (1 = overridden on this scope)
+            // Check UrBackup *_use flag if present (bit 1 or 4 = overridden on this scope)
             let use_key = format!("{}_use", f.key);
             if let Some(use_val) = live_map.get(&use_key) {
-                let overridden = matches!(
-                    use_val,
-                    serde_json::Value::Number(n) if n.as_i64() == Some(1)
-                ) || matches!(use_val, serde_json::Value::Bool(true));
+                let code = use_val
+                    .as_i64()
+                    .or_else(|| use_val.as_str().and_then(|s| s.trim().parse::<i64>().ok()));
+                let overridden = matches!(code, Some(c) if (c & (1 | 4)) != 0)
+                    || matches!(use_val, serde_json::Value::Bool(true));
                 f.is_overridden = overridden;
                 if overridden {
                     f.source_label = format!("Overridden on {scope_label}");
@@ -1584,6 +1630,7 @@ async fn client_detail(
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
     let mut client_fields = store.effective_settings_for(client);
     if let Some((api, ses)) = &ctx.live {
+        clear_mock_setting_defaults(&mut client_fields);
         if let Ok(live_map) = api.get_settings(ses, &SettingsScope::Client(id)).await {
             client_fields = apply_live_settings(client_fields, &live_map, &client.name);
         }
@@ -2600,6 +2647,7 @@ async fn settings(
                 .unwrap_or(SettingsScope::Server),
             _ => SettingsScope::Server,
         };
+        clear_mock_setting_defaults(&mut fields);
         match api.get_settings(ses, &api_scope).await {
             Ok(live_map) => {
                 fields = apply_live_settings(fields, &live_map, &scope_name);
