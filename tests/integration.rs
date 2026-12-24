@@ -1028,6 +1028,8 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(idx_dash_html.contains("Soft quota: 800 GiB"));
         assert!(!idx_dash_html.contains("Server quota"));
         assert!(idx_dash_html.contains("data-live-active=\"true\""));
+        assert!(idx_dash_html.contains("v2.5.39"));
+        assert!(!idx_dash_html.contains("v2.5.x"));
     }
 
     #[test]

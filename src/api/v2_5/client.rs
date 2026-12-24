@@ -12,10 +12,36 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::RwLock;
 
 pub struct UrBackupV25Client {
     base_url: String,
     http: reqwest::Client,
+    cached_server_version: RwLock<Option<String>>,
+}
+
+pub fn extract_server_version_from_html(html: &str) -> Option<String> {
+    let marker = "id=\"server_version_full\"";
+    let idx = html.find(marker)?;
+    let after_marker = &html[idx + marker.len()..];
+    let gt = after_marker.find('>')?;
+    let content = &after_marker[gt + 1..];
+    let end = content.find('<')?;
+    let raw = content[..end].trim();
+    if raw.is_empty() || raw.contains('$') || raw.len() > 64 {
+        return None;
+    }
+    let cleaned = raw
+        .trim_start_matches("UrBackup Server")
+        .trim_start_matches("UrBackup")
+        .trim()
+        .trim_start_matches('v')
+        .trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
 }
 
 impl UrBackupV25Client {
@@ -33,7 +59,11 @@ impl UrBackupV25Client {
             .danger_accept_invalid_certs(options.insecure_tls)
             .build()
             .expect("Failed to construct reqwest HTTP client");
-        Self { base_url, http }
+        Self {
+            base_url,
+            http,
+            cached_server_version: RwLock::new(None),
+        }
     }
 
     async fn rpc_post<T: for<'de> Deserialize<'de>>(
@@ -174,6 +204,29 @@ impl UrBackupApi for UrBackupV25Client {
 
     fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    async fn server_version(&self) -> Option<String> {
+        if let Some(cached) = self
+            .cached_server_version
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Some(cached);
+        }
+        let url = format!("{}/", self.base_url);
+        let resp = self.http.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body = resp.text().await.ok()?;
+        let parsed = extract_server_version_from_html(&body)?;
+        *self
+            .cached_server_version
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(parsed.clone());
+        Some(parsed)
     }
 
     async fn login(&self, username: &str, password: &str) -> Result<AuthSession, ApiError> {

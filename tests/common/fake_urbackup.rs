@@ -43,8 +43,15 @@ impl FakeUrBackup {
         let indexing_ref = indexing_progress.clone();
         let expected_pw = compute_login_hash(valid_password, "livesalt", "livernd", Some(100));
 
-        let app = Router::new().route(
-            "/x",
+        let app = Router::new()
+            .route(
+                "/",
+                axum::routing::get(|| async {
+                    "<html><body><div style=\"display:none\" id=\"server_version_full\">2.5.39</div></body></html>"
+                }),
+            )
+            .route(
+                "/x",
             post(move |Query(q): Query<ActionQuery>, Form(body): Form<HashMap<String, String>>| {
                 let calls = calls_ref.clone();
                 let expire = expire_ref.clone();

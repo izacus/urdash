@@ -813,13 +813,14 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         return Err(res);
     };
 
-    let (status_res, progress_res, usage_res, graph_res, logs_res, settings_res) = tokio::join!(
+    let (status_res, progress_res, usage_res, graph_res, logs_res, settings_res, detected_version) = tokio::join!(
         api.status(&session.ses),
         api.progress(&session.ses),
         api.usage(&session.ses),
         api.usage_graph(&session.ses, "day", None),
         api.logs(&session.ses, None),
         api.get_settings(&session.ses, &SettingsScope::Server),
+        api.server_version(),
     );
 
     let status = match status_res {
@@ -931,8 +932,9 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
     };
 
     let all_images_disabled = !clients.is_empty() && clients.iter().all(|c| c.image_disabled);
+    let server_version = detected_version.unwrap_or_else(|| api.version().as_str().into());
     let overview = ServerOverview {
-        server_version: api.version().as_str().into(),
+        server_version,
         server_host: host,
         server_identity: status.server_identity,
         server_pubkey_short: status.server_pubkey.chars().take(36).collect(),

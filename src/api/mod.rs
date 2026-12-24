@@ -129,6 +129,10 @@ pub enum RestoreMode {
 pub trait UrBackupApi: Send + Sync {
     fn version(&self) -> ServerApiVersion;
     fn base_url(&self) -> &str;
+    /// Returns the actual upstream UrBackup Server version string (e.g. "2.5.39") if detectable.
+    async fn server_version(&self) -> Option<String> {
+        None
+    }
 
     async fn login(&self, username: &str, password: &str) -> Result<AuthSession, ApiError>;
     async fn status(&self, ses: &str) -> Result<StatusSnapshot, ApiError>;

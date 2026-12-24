@@ -273,4 +273,20 @@ async fn adversarial_rpc_edge_cases_injection_download_errors_login_and_dos() {
         .await
         .unwrap_err();
     assert!(!net_err.to_string().contains("DO_NOT_LEAK_THIS_SES"));
+
+    // 5. extract_server_version_from_html & cached server_version()
+    use urdash::api::v2_5::client::extract_server_version_from_html;
+    assert_eq!(
+        extract_server_version_from_html(r#"<div style="display:none" id="server_version_full">2.5.39</div>"#).as_deref(),
+        Some("2.5.39")
+    );
+    assert_eq!(
+        extract_server_version_from_html(r#"<div id="server_version_full">UrBackup Server 2.5.39</div>"#).as_deref(),
+        Some("2.5.39")
+    );
+    assert_eq!(
+        extract_server_version_from_html(r#"<div id="server_version_full">$version_full$</div>"#),
+        None
+    );
+    assert_eq!(client.server_version().await.as_deref(), Some("2.5.39"));
 }
