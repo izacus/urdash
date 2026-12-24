@@ -103,13 +103,22 @@ impl SessionStore {
 }
 
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    for pair in raw.split(';') {
-        let mut parts = pair.trim().splitn(2, '=');
-        let k = parts.next()?.trim();
-        let v = parts.next()?.trim();
-        if k == name && !v.is_empty() {
-            return Some(v.to_string());
+    for raw in headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+    {
+        for pair in raw.split(';') {
+            let mut parts = pair.trim().splitn(2, '=');
+            let Some(k) = parts.next().map(str::trim) else {
+                continue;
+            };
+            let Some(v) = parts.next().map(str::trim) else {
+                continue;
+            };
+            if k == name && !v.is_empty() {
+                return Some(v.to_string());
+            }
         }
     }
     None
@@ -165,6 +174,19 @@ mod tests {
             HeaderValue::from_str(&format!("foo=bar; {COOKIE_NAME}={cid}; baz=1")).unwrap(),
         );
         assert_eq!(extract_cookie(&headers, COOKIE_NAME).as_deref(), Some(cid.as_str()));
+
+        // HTTP/2 (RFC 9113) splits cookies across multiple separate `cookie` header values
+        let mut h2_headers = HeaderMap::new();
+        h2_headers.append(header::COOKIE, HeaderValue::from_static("other_site=abc"));
+        h2_headers.append(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("{COOKIE_NAME}={cid}")).unwrap(),
+        );
+        h2_headers.append(header::COOKIE, HeaderValue::from_static("baz=1"));
+        assert_eq!(
+            extract_cookie(&h2_headers, COOKIE_NAME).as_deref(),
+            Some(cid.as_str())
+        );
 
         let sec_cookie = set_session_cookie_header(&cid, 1800, true);
         let sec_str = sec_cookie.to_str().unwrap();
