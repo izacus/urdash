@@ -443,7 +443,8 @@
 
       const useInput = row.querySelector("[data-use-input]");
       if (useInput) {
-        useInput.value = next.overridden ? "1" : "2";
+        // UrBackup server_settings.h: 2 = c_use_value (override), 1 = c_use_group (inherited/reset)
+        useInput.value = next.overridden ? "2" : "1";
       }
 
       const boolFallback = row.querySelector("[data-bool-fallback]");

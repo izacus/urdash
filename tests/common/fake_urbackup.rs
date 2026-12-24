@@ -201,7 +201,7 @@ impl FakeUrBackup {
                                     .unwrap_or(0);
                                 let srv_ex = server_excludes_ref.lock().unwrap().clone();
                                 if t_cid < 0 {
-                                    // Group scope (negative t_clientid)
+                                    // Group scope (negative t_clientid); UrBackup use: 1=c_use_group (inherited), 2=c_use_value (override), 3=merged
                                     Json(json!({
                                         "settings": {
                                             "exclude_files": {
@@ -209,7 +209,7 @@ impl FakeUrBackup {
                                                 "value_group": srv_ex,
                                                 "use": 3
                                             },
-                                            "max_file_incr": { "value": "21", "value_group": "30", "use": 1 }
+                                            "max_file_incr": { "value": "21", "value_group": "30", "use": 2 }
                                         }
                                     }))
                                 } else {
@@ -218,18 +218,18 @@ impl FakeUrBackup {
                                         Some(val) => json!({
                                             "value": val,
                                             "value_group": srv_ex,
-                                            "use": 1
+                                            "use": 2
                                         }),
                                         None => json!({
                                             "value": "",
                                             "value_group": srv_ex,
-                                            "use": 2
+                                            "use": 1
                                         }),
                                     };
                                     Json(json!({
                                         "settings": {
                                             "exclude_files": ex_obj,
-                                            "update_freq_incr": { "value": "5", "value_group": "5", "use": 2 }
+                                            "update_freq_incr": { "value": "5", "value_group": "5", "use": 1 }
                                         }
                                     }))
                                 }

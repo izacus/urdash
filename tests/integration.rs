@@ -1691,7 +1691,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         // Mock default patterns must never leak into live mode
         assert!(!html_ovr.contains("*/node_modules/*"));
 
-        // 5. Resetting an override sends exclude_files.use=2 (without exclude_files because disabled)
+        // 5. Resetting an override sends exclude_files.use=1 (c_use_group = inherited, without exclude_files because disabled)
         //    and save_settings injects exclude_files="" so UrBackup's updateClientSettings runs.
         let r_reset = app
             .clone()
@@ -1702,7 +1702,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
                     .header(header::COOKIE, &cookie)
                     .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                     .body(Body::from(
-                        "_scope=client&_target=99&exclude_files.use=2&default_dirs=%2Fetc%0A%2Fhome",
+                        "_scope=client&_target=99&exclude_files.use=1&default_dirs=%2Fetc%0A%2Fhome",
                     ))
                     .unwrap(),
             )
@@ -1720,7 +1720,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
                 .rev()
                 .find(|(a, b)| a == "settings" && b.get("sa").map(|s| s.as_str()) == Some("clientsettings_save"))
                 .expect("expected clientsettings_save call");
-            assert_eq!(last_save.1.get("exclude_files.use").map(|s| s.as_str()), Some("2"));
+            assert_eq!(last_save.1.get("exclude_files.use").map(|s| s.as_str()), Some("1"));
             assert_eq!(last_save.1.get("exclude_files").map(|s| s.as_str()), Some(""));
             assert_eq!(last_save.1.get("default_dirs").map(|s| s.as_str()), Some("/etc;/home"));
         }

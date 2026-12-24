@@ -441,7 +441,7 @@ impl MockStore {
                     source: "server".into(),
                     source_label: "Server default".into(),
                     is_overridden: false,
-                    use_code: 1,
+                    use_code: 2,
                     help: help.into(),
                     kind: kind.into(),
                     options: Vec::new(),
@@ -500,7 +500,7 @@ impl MockStore {
                 source: "server".into(),
                 source_label: "Server default".into(),
                 is_overridden: false,
-                use_code: 1,
+                use_code: 2,
                 help: "Container format for Windows/Linux volume image backups.".into(),
                 kind: "select".into(),
                 options: vec![
@@ -574,7 +574,7 @@ impl MockStore {
             f.source = "server".into();
             f.source_label = "Inherited from Server".into();
             f.is_overridden = false;
-            f.use_code = 2;
+            f.use_code = 1;
 
             match (group_name, f.key.as_str()) {
                 ("Windows", "exclude_files") => {
@@ -582,28 +582,28 @@ impl MockStore {
                     f.source = "group".into();
                     f.source_label = "Overridden on Windows".into();
                     f.is_overridden = true;
-                    f.use_code = 1;
+                    f.use_code = 2;
                 }
                 ("Linux servers", "exclude_files") => {
                     f.value = "/tmp/*\n/var/cache/*\n/var/tmp/*\n*.swp".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Linux servers".into();
                     f.is_overridden = true;
-                    f.use_code = 1;
+                    f.use_code = 2;
                 }
                 ("Linux servers", "max_file_incr") => {
                     f.value = "21".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Linux servers".into();
                     f.is_overridden = true;
-                    f.use_code = 1;
+                    f.use_code = 2;
                 }
                 ("Linux", "exclude_files") => {
                     f.value = "/tmp/*\n~/.cache/*\n*/node_modules/*".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Linux".into();
                     f.is_overridden = true;
-                    f.use_code = 1;
+                    f.use_code = 2;
                 }
                 _ => {}
             }
@@ -627,20 +627,20 @@ impl MockStore {
             f.source = if f.is_overridden { "group".into() } else { "server".into() };
             f.source_label = parent_label;
             f.is_overridden = false;
-            f.use_code = 2;
+            f.use_code = 1;
 
             if client.name == "laptop-01" && f.key == "update_freq_incr" {
                 f.value = "43200".into();
                 f.source = "client".into();
                 f.source_label = "Overridden on laptop-01".into();
                 f.is_overridden = true;
-                f.use_code = 1;
+                f.use_code = 2;
             } else if client.name == "web-srv-01" && f.key == "max_file_incr" {
                 f.value = "14".into();
                 f.source = "client".into();
                 f.source_label = "Overridden on web-srv-01".into();
                 f.is_overridden = true;
-                f.use_code = 1;
+                f.use_code = 2;
             }
         }
         fields

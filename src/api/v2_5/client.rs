@@ -743,7 +743,8 @@ impl UrBackupApi for UrBackupV25Client {
                 if let Ok(code) = v.trim().parse::<u8>() {
                     if (1..=7).contains(&code) && !base_key.is_empty() {
                         req.insert(k.clone(), Value::String(code.to_string()));
-                        if code == 2 {
+                        // UrBackup server_settings.h: c_use_group = 1 (inherited/reset)
+                        if code == 1 {
                             reset_keys.push(base_key.to_string());
                         }
                     }

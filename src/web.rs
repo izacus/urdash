@@ -824,8 +824,12 @@ fn apply_live_settings(
                 if (1..=7).contains(&code) {
                     f.use_code = code as u8;
                 }
-                let use_val = (code & 1) != 0;
-                let use_grp = (code & 2) != 0;
+                // UrBackup server_settings.h bitmask:
+                // 1 = c_use_group (inherited from parent),
+                // 2 = c_use_value (overridden on this scope),
+                // 4 = c_use_value_client (configured on client).
+                let use_grp = (code & 1) != 0;
+                let use_val = (code & 2) != 0;
                 let use_cli = (code & 4) != 0;
                 let active_bits = (use_val as u8) + (use_grp as u8) + (use_cli as u8);
 
@@ -843,11 +847,11 @@ fn apply_live_settings(
                     f.value = merge_list_sources(&sources);
                 } else {
                     let effective = if use_val {
-                        val_own
+                        val_own.or(val_group)
                     } else if use_cli {
                         val_client.or(val_group)
                     } else if use_grp {
-                        val_group
+                        val_group.or(val_own)
                     } else {
                         val_own.or(val_group)
                     };
@@ -877,7 +881,7 @@ fn apply_live_settings(
             }
         } else if let Some(rendered) = json_scalar_to_string(v) {
             f.value = format_setting_value(rendered, &f.kind);
-            // Check UrBackup *_use flag if present (bit 1 or 4 = overridden on this scope)
+            // Check UrBackup *_use flag if present (bit 2 or 4 = overridden on this scope)
             let use_key = format!("{}_use", f.key);
             if let Some(use_val) = live_map.get(&use_key) {
                 let code = use_val
@@ -886,7 +890,7 @@ fn apply_live_settings(
                 if let Some(c) = code.filter(|c| (1..=7).contains(c)) {
                     f.use_code = c as u8;
                 }
-                let overridden = matches!(code, Some(c) if (c & (1 | 4)) != 0)
+                let overridden = matches!(code, Some(c) if (c & (2 | 4)) != 0)
                     || matches!(use_val, serde_json::Value::Bool(true));
                 f.is_overridden = overridden;
                 if overridden {
@@ -1715,7 +1719,7 @@ async fn client_detail(
                 } else {
                     ("Inherited from Server".to_string(), "server")
                 };
-            clear_mock_setting_defaults(&mut client_fields, &inh_label, inh_src, 2);
+            clear_mock_setting_defaults(&mut client_fields, &inh_label, inh_src, 1);
             match api.get_settings(ses, &SettingsScope::Client(id)).await {
                 Ok(live_map) => {
                     client_fields =
@@ -2736,7 +2740,7 @@ async fn settings(
     if let Some((api, ses)) = &ctx.live {
         match active_scope.as_str() {
             "group" => {
-                clear_mock_setting_defaults(&mut fields, "Inherited from Server", "server", 2);
+                clear_mock_setting_defaults(&mut fields, "Inherited from Server", "server", 1);
                 match api
                     .get_settings(ses, &SettingsScope::Group(scope_target.clone()))
                     .await
@@ -2764,7 +2768,7 @@ async fn settings(
                     } else {
                         ("Inherited from Server".to_string(), "server")
                     };
-                clear_mock_setting_defaults(&mut fields, &inh_label, inh_src, 2);
+                clear_mock_setting_defaults(&mut fields, &inh_label, inh_src, 1);
                 match api.get_settings(ses, &SettingsScope::Client(cid)).await {
                     Ok(live_map) => {
                         fields = apply_live_settings(fields, &live_map, &scope_name, "client");
@@ -2778,7 +2782,7 @@ async fn settings(
                 }
             }
             _ => {
-                clear_mock_setting_defaults(&mut fields, "Server default", "server", 1);
+                clear_mock_setting_defaults(&mut fields, "Server default", "server", 2);
                 if let Some(live_map) = &ctx.server_settings_map {
                     fields = apply_live_settings(fields, live_map, &scope_name, "server");
                 } else {
