@@ -117,6 +117,7 @@ src/
   lib.rs                      # Crate module exports
   main.rs                     # Entrypoint serving HTTP + self-signed HTTPS
   config.rs                   # Environment variable & CLI flag parser
+  logging.rs                  # Structured logger (URDASH_LOG / --log-level)
   web.rs                      # Axum router, views, live hydration, CSRF guard, security headers
   models.rs                   # Shared domain models
   mock.rs                     # Stateless read-only mock dataset

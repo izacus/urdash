@@ -10,25 +10,30 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 
 ---
 
-## 2. Environment Configuration
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `URDASH_BIND` | `127.0.0.1:3000` | Listen address and port for UrDash (HTTPS by default with auto-generated self-signed cert) |
-| `URDASH_TLS_HOSTS` | *(localhost, 127.0.0.1, ::1)* | Comma-separated extra hostnames/IPs to include as SANs in the self-signed certificate |
-| `URDASH_TLS_DISABLE` | `false` | Set to `1` / `true` to serve plain HTTP (e.g. behind a TLS-terminating reverse proxy) |
-| `URDASH_SESSION_IDLE_SECS` | `1800` | Sliding idle session timeout in seconds (mirrors UrBackup's 30-minute default) |
-| `URDASH_URBACKUP_URL` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.example.com`) |
-| `URDASH_INSECURE_TLS` | `false` | Set to `1` / `true` / `yes` to disable upstream HTTPS certificate verification (e.g. self-signed certs); strict TLS verification is always enabled by default |
+## 2. Configuration (Environment Variables & CLI Flags)
+All environment variables are prefixed with `URDASH_` and have equivalent CLI flags (CLI overrides env). Omitting a bind disables that protocol; omitting both logs a warning and exits with code 1.
+
+| Variable | CLI Flag | Default | Purpose |
+| --- | --- | --- | --- |
+| `URDASH_BIND` | `-b`, `--bind <ADDR>` | *(unset; `0.0.0.0:3000` in Docker)* | HTTP listen address and port (`off` or unset to disable HTTP) |
+| `URDASH_HTTPS_BIND` | `--https-bind <ADDR>` | *(unset; `0.0.0.0:3443` in Docker)* | HTTPS listen address and port with auto-generated self-signed cert (`off` or unset to disable HTTPS) |
+| `URDASH_TLS_DISABLE` | `--tls-disable[=BOOL]` | `false` | Disable the HTTPS listener completely |
+| `URDASH_TLS_HOSTS` | `--tls-hosts <HOSTS>` | `localhost,127.0.0.1,::1` | Comma-separated extra hostnames/IPs to include as SANs in the self-signed certificate |
+| `URDASH_SESSION_IDLE_SECS` | `--session-idle-secs <SEC>` | `1800` | Sliding idle session timeout in seconds (`60`–`2592000`; mirrors UrBackup's 30-minute default) |
+| `URDASH_URBACKUP_URL` | `-u`, `--urbackup-url <URL>` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.example.com`) |
+| `URDASH_INSECURE_TLS` | `--insecure-tls[=BOOL]` | `false` | Disable upstream HTTPS certificate verification (e.g. self-signed certs); strict TLS verification is enabled by default |
+| `URDASH_LOG` | `-l`, `--log-level <LEVEL>` | `info` | Structured log verbosity (`off`, `error`, `warn`, `info`, `debug`, `trace`) |
+| `URDASH_TRUSTED_PROXIES` | `--trusted-proxies <CIDRS>` | *(unset)* | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-Proto` and `X-Forwarded-Host` headers are trusted (unmatched peers are still served with forwarded headers ignored) |
 
 ---
 
 ## 3. Version-Isolated Upstream API
 - All server communication must be isolated behind a version-agnostic `UrBackupApi` async trait (`src/api/mod.rs`) with per-version implementations (starting with `src/api/v2_5/`) so future UrBackup server versions can be added without modifying UI routes.
 - **Authentication & Sessions**:
-  - Implement UrBackup 2.5.x's challenge-response login (`a=salt` → MD5 + PBKDF2-HMAC-SHA256 + `rnd` → `a=login`).
-  - Store authenticated UrBackup `ses` tokens server-side mapped to CSPRNG `HttpOnly; SameSite=Lax` browser cookies (`src/session.rs`) so full page reloads preserve sessions.
-  - Provide `/login` and `/logout` routes and handle upstream session expiry (`error: 1`) cleanly.
-- **RPC Coverage**: `status`, `status_check`, `progress`, `backups` (file + image snapshots + file browser), `logs` (summaries + detail blob parser), `usage`, `usagegraph`, `settings` (Server / Group / Client read & write, including semicolon ↔ newline exclude-pattern conversion), `start_backup`, `stop_backup`, `add_client`, and passive discovery (`add_extra_client`).
+  - Implement UrBackup 2.5.x's challenge-response login (`a=salt` → raw 16-byte MD5 + PBKDF2-HMAC-SHA256 in `spawn_blocking` with capped rounds + `rnd` → `a=login`).
+  - Store authenticated UrBackup `ses` tokens server-side in a single shared `Arc<SessionStore>` across HTTP and HTTPS listeners, mapped to CSPRNG `HttpOnly; SameSite=Lax` browser cookies (`src/session.rs`) with HTTP/2 multi-header `Cookie` parsing.
+  - Provide `/login` and `/logout` routes, show the public host (`Host`/`X-Forwarded-Host`) rather than internal upstream URLs, and map `error: 1` (session expired) and `error: 2` (invalid credentials) cleanly.
+- **RPC Coverage**: `status`, `status_check`, `progress`, `backups` (file + image snapshots, file browser, snapshot delete, restore, proxied `.ZIP`/file downloads), `logs` (all levels via `ll=0` + detail blob parser), `usage` (including `recalc=1`), `usagegraph`, `settings` (Server / Group / Client read & write, group add/remove, semicolon ↔ newline exclude-pattern conversion), `start_backup`, `stop_backup`, `add_client`, `add_extra_client`, and cached installed server version from `GET /` (`#server_version_full`).
 
 ---
 
@@ -37,7 +42,10 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 - **UrBackup Brand Palette**:
   - Primary Blue `#1776B6` (light accent & buttons) / `#4BA8E6` (dark mode links, charts, active states)
   - Warm Gold `#DF9F47` & Deep Rust `#A74F17` (warnings, overrides, brand accent)
-  - WCAG AA contrast (≥ 4.5:1) across Light, Dark, and Auto themes, with `color-scheme` set and theme applied before first paint (zero FOUC).
+  - WCAG AA contrast (≥ 4.5:1) across Light, Dark, and Auto themes, with explicit `color-scheme: only light` for Light mode and theme applied before first paint (zero FOUC).
+- **Locale & Interactive Feedback**:
+  - Browser-locale date/time formatting with European `DD.MM.YYYY, HH:MM` fallback when `en-US` runs outside Americas timezones.
+  - Double-tap submit guards (`createSubmitGuard()`), top indeterminate progress bar, inline button loading spinners, `AbortController` on AJAX log fetches, and `pageshow` bfcache reset.
 - **Responsive Design**: Clean desktop (`≥ 1024px`) and mobile (`390px`) layouts with a slide-over navigation drawer on `≤ 900px` and zero horizontal page overflow.
 
 ---
@@ -46,32 +54,34 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 
 ### 5.1 Dashboard (`/`)
 - **3 Balanced KPI Cards**:
-  1. **Backup Health**: Count of missed / delayed / failed jobs (or **All OK** when healthy). *(Do not show Online Clients or Active Jobs KPI cards.)*
-  2. **Storage Used**: Current usage vs. soft quota with progress bar.
+  1. **Backup Health**: Count of failed full backups (or **All OK** when healthy). Do not show yellow warning status unless a full backup failed. *(Do not show Online Clients or Active Jobs KPI cards.)*
+  2. **Storage Used**: Current usage vs. real live soft quota (`global_soft_fs_quota`) with progress bar.
   3. **Log Alerts (7d)**: True 7-day error count with link to Logs.
-- **Live Activity Card**: Shown when active jobs are running (progress bar, transferred/total, speed, ETA, queue count, Stop control).
+- **Live Activity Card & Adaptive Polling**: Shown when active jobs are running (progress bar, indeterminate `Indexing…` indicator when `pcdone < 0`, transferred/total, speed, ETA, queue count, Stop control). Polls every **1s** when active jobs are present and **3s** when idle.
 - **Fleet Status Table**:
-  - Sorted by **group** then **client name**.
-  - Do **not** display client override badges on the Dashboard.
+  - Grouped into styled `.table-group-row` section headers by **group**, sorted by **group** then **client name**.
+  - Do **not** display "Custom override" badges anywhere outside Settings.
   - Clicking anywhere on a row navigates to `/clients/{id}` (supporting `Ctrl`/`Cmd+click` and preserving text selection).
 - **Storage Trend (14d)** SVG chart & **Recent Activities** feed.
 
 ### 5.2 Clients Hub (`/clients`) & Add Client (`/clients/add`)
-- Searchable fleet table showing online/last-seen status, **File Backup** status, **Image Backup** status, storage footprint, and quick actions (disabled when client is offline).
+- Searchable fleet table grouped into `.table-group-row` section headers by group, showing online/last-seen status, **File Backup** status, **Image Backup** status, storage footprint, and quick actions (disabled when client is offline).
+- **Bulk Backup Selection**: Multi-select checkboxes (including Select All) to trigger any backup type (`Incr File`, `Full File`, `Incr Image`, `Full Image`) across selected clients, cleanly skipping offline clients.
 - **Add Client** (`/clients/add`):
   - Register Internet/active clients by name & group with live-generated, copyable **Windows installer URL** and shell-safe **Linux one-line installer command**.
   - Discover passive clients across networks by IP/hostname.
   - Display copyable `server_identity` and `server_pubkey` for LAN auto-discovery / manual setup.
 
 ### 5.3 Unified Client Detail (`/clients/:id`)
-- Single client hub with 6 sub-tabs: **Overview**, **Backups & Restore**, **Activities**, **Logs**, **Storage**, **Settings & Overrides**.
+- Single client hub with 6 clean sub-tabs (no numeric counts in tab titles): **Overview**, **Backups & Restore**, **Activities**, **Logs**, **Storage**, **Settings & Overrides**.
 - **Image Backup Support**: Include image backup actions (`Incr Image`, policy-aware when disabled) and an **Image Backups (VHD/VHDZ)** section alongside **File Snapshots**.
-- **Backups & Restore**: Snapshot list (with Delete/Archive indicators), per-OS file browser with clickable multi-segment breadcrumbs, ZIP download, and file/folder restore controls (guarded when client is offline).
+- **Backups & Restore**: Snapshot history switcher and snapshot list (with Delete/Archive indicators), per-OS file browser with clickable multi-segment breadcrumbs, clickable folder rows to open folders (no redundant `Open` button), `.ZIP` download, and original-destination restore for top-level folders, subfolders, and individual files (guarded when client is offline).
+- **Logs Tab**: Shows all recent client logs (full and incremental backups via `ll=0`).
 - **Storage Tab**: Per-client 14-day SVG storage trend and File vs. Image breakdown.
 
 ### 5.4 Activities (`/activities`) & Logs (`/logs`)
-- **Activities**: Searchable across both Active Jobs (`Log`, `Pause`, `Stop`) and Recent Completed Activities (negative deltas for retention deletions, clear Restore badges).
-- **Logs**: Clicking anywhere on a row in **Historical Runs** updates the **Log Inspector** panel beneath in-place via `/logs/inspector` (with `All / Warnings+ / Errors` severity filters and URL sync).
+- **Activities**: Searchable across both Active Jobs (`Log`, `Pause`, `Stop`, `Indexing…` state) and Recent Completed Activities (negative deltas for retention deletions, clear Restore badges), with adaptive 1s/3s polling.
+- **Logs**: Paginated **Historical Runs** table (10 items/page, scrollable container, deep-link auto-paging); clicking anywhere on a row updates the **Log Inspector** panel beneath in-place via `/logs/inspector` (with `All / Warnings+ / Errors` severity filters and URL sync).
 
 ### 5.5 Storage (`/storage`)
 - Global 14-day SVG storage trend chart, per-client allocation bars, and **Backup Statistics** table with a per-client **14d Growth** inline SVG sparkline + delta on every row, File/Image/Total columns, and a Total summary row.
@@ -90,6 +100,8 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 ## 6. Security, Caching & Testing Requirements
 - **XSS & Injection Defense**: No inline `onclick` with template variables (use `data-*` attributes), no `innerHTML` with dynamic data, strict internal URL validation (blocking `javascript:`, `//`, `/\`, control chars), POSIX single-quote escaping on generated shell commands, server-side `?backup=` ownership checks, `?path=` traversal sanitization & percent-encoding, `?tab=` allowlisting, and styled 404/error responses.
 - **HTTP Headers & Caching**: Set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: same-origin` on all responses; serve `/static/*` with `Cache-Control: no-cache`, `ETag`, and `304 Not Modified` revalidation.
-- **Automated Tests**:
-  - **Rust** (`cargo test --offline`): Upstream UrBackup 2.5 DTO/quirks parsing, PBKDF2-SHA256 + MD5 auth hashing, full HTTP round-trip tests against a local mock UrBackup server, `SessionStore` tests, and Axum route/security/regression tests.
+- **Security Hardening**: CSRF origin check on POSTs, reserved-key stripping on `save_settings`, `ses` redaction in `Debug` & error logs, log-injection control-character stripping, `reqwest` timeouts + `Policy::none()`, 10s TLS handshake timeout, and `URDASH_TRUSTED_PROXIES` CIDR gating for forwarded headers.
+- **Automated Tests & CI/Release**:
+  - **Rust** (`cargo test --offline`): Upstream UrBackup 2.5 DTO/quirks parsing, PBKDF2-SHA256 + MD5 auth hashing, full HTTP round-trip tests against a local mock UrBackup server, `SessionStore` tests, CLI/env config & trusted-proxy tests, and Axum route/security/regression tests (plus optional env-gated `live_upstream` smoke test via `URDASH_TEST_*`).
   - **JavaScript** (`node --test tests/js/core.test.js`): Zero-dependency Node built-in tests covering every pure helper and edge case in `static/js/core.js`.
+  - **CI & Packaging** (`.github/workflows/build.yml`): Single pipeline running Rust + JS tests, building native static musl binaries (`amd64` + `arm64`) once, publishing multi-arch `gcr.io/distroless/static-debian12:nonroot` Docker images (`ghcr.io/izacus/urdash`) and GitHub Releases under AGPL-3.0.

@@ -35,8 +35,9 @@ UrBackup's built-in web UI is a legacy client-side SPA (Bootstrap 3, jQuery, Dat
 - **Storage usage (`a=usage`)**: Byte fields (`files`, `images`, `used`) can be serialized as scientific-notation floats (e.g. `8.58134e+10`), and rows may omit `id` (match by `name`). Recalculation is triggered via `a=usage` with `recalc=1`.
 - **File browser (`a=backups&sa=files`)**: Modification timestamp is sent as `"mod"` (not just `"lm"`), alongside optional `"creat"` and `"access"` Unix timestamps.
 - **Snapshot deletion (`a=backups&sa=backups`)**: File snapshots use `delete_now=<backup_id>`; image snapshots use `delete_now_image=<backup_id>`.
-- **Downloads (`GET /x?a=download`)**: Require `clientid`, `backupid`, `path`, optional `zip=1`, and `ses`. Proxy downloads through the BFF so `ses` is never exposed in browser URLs or history.
-- **Server settings (`a=settings&sa=general`)**: Global soft quota is stored in `global_soft_fs_quota` as a string (e.g. `"800G"`, `"95%"`, or empty/unlimited), alongside `backupfolder`, `max_sim_backups`, and `cleanup_window`. Groups are created/removed via `a=settings` with `sa=groupadd` / `sa=groupremove`.
+- **Server settings (`a=settings&sa=general`)**: Global soft quota is stored in `global_soft_fs_quota` as a string (e.g. `"800G"`, `"95%"`, or empty/unlimited), alongside `backupfolder`, `max_sim_backups`, and `cleanup_window`. Groups are created/removed via `a=settings` with `sa=groupadd` / `sa=groupremove`. When saving settings, strip reserved RPC control keys (`a`, `sa`, `ses`, `t_clientid`, `t_group`) from user-supplied form fields.
+- **Installed server version (`GET /`)**: `a=status` only returns `curr_version_str` (the latest available release for update checks), not the installed server version. Fetch `GET /` once and parse `#server_version_full` (e.g. `2.5.39`), caching it in the API client.
+- **Downloads (`GET /x?a=download`)**: Require `clientid`, `backupid`, `path`, optional `zip=1`, and `ses`. Proxy downloads through the BFF so `ses` is never exposed in browser URLs, history, or error logs; also guard against HTTP 200 `application/json` `{"error": ...}` responses on expired sessions.
 - **Flexible JSON types**: Booleans are frequently returned as `0`/`1`, `"true"`/`"false"`, or JSON booleans; timestamps as integer/float/string Unix seconds. Deserializers must accept all variants.
 
 ### External Deployment Architectures (No UrBackup Modifications Required)
@@ -115,3 +116,20 @@ UrBackup's built-in web UI is a legacy client-side SPA (Bootstrap 3, jQuery, Dat
 - **Backups & Restore**: Modern tree/split-pane file browser with multi-select restore and ZIP download.
 - **Activity & Logs Center**: Live jobs + searchable/paginated job history + filterable logs + live log tail drawer.
 - **Unified Settings**: Searchable settings navigation separating **Backup Policies**, **Groups**, **Notifications** (Mail + Alerts + Reports), and **Access Control** (human-friendly permission checkboxes + LDAP/AD), with clear inheritance badges (`Inherited from <Group>`, `Overridden`, `Client-defined`) and structured editors for exclude/include lists and schedule windows.
+
+---
+
+## 6. Implemented Architecture (UrDash)
+UrDash implements the **External App + Thin BFF** model as a single static Rust binary (`axum` + `askama` + `reqwest`/`rustls` + `rust-embed`, AGPL-3.0, zero Node/npm runtime dependencies):
+
+- **Configuration & Listeners (`src/config.rs`, `src/main.rs`, `src/tls.rs`)**: All environment variables use the `URDASH_` prefix and have matching CLI flags (CLI takes precedence). HTTP (`URDASH_BIND`) and self-signed HTTPS (`URDASH_HTTPS_BIND`) are independently opt-in, can run simultaneously sharing one `Arc<SessionStore>`, and exit with a warning if neither is configured.
+- **Reverse Proxy & Sessions (`src/session.rs`, `src/web.rs`)**: `URDASH_TRUSTED_PROXIES` follows standard Nextcloud/Express semantics — `X-Forwarded-Proto` and `X-Forwarded-Host` are honored only from matching peer IPs/CIDRs (other peers are still served with forwarded headers ignored). Login/sidebar display the public host rather than internal upstream URLs. Cookie extraction parses all `Cookie` headers (HTTP/2 RFC 9113 multi-header support).
+- **Resilience & Diagnostics (`src/logging.rs`, `src/api/v2_5/`)**: Structured logger (`URDASH_LOG` / `--log-level`) logs upstream HTTP status, final URL, content-type, and body previews on `warn`/`error`. Upstream HTTP calls enforce timeouts and `redirect::Policy::none()`; PBKDF2 hashing caps rounds and runs in `spawn_blocking`; TLS handshakes enforce a 10s timeout.
+- **UX Decisions**:
+  - Grouped table sections (`.table-group-row`) by group name on Dashboard Fleet Status and Clients Hub.
+  - Multi-select bulk backup triggers (Incr/Full File & Image) on Clients Hub instead of a global fleet incremental button.
+  - Dashboard status stays green unless a full backup failed (no persistent yellow warning noise); "Custom override" badges appear only in Settings.
+  - Clean tab titles without numeric counters on Client Detail; clickable folder rows in File Browser (no redundant `Open` button) with `.ZIP` and original-destination restore.
+  - Paginated Logs table (10/page, scrollable) above the in-place Log Inspector.
+  - Adaptive polling (1s when jobs are active, 3s when idle), `Indexing…` indicator for `pcdone < 0`, double-tap submit guards + loading feedback, true Light/Dark/Auto theming, and locale-aware dates (European fallback outside Americas).
+- **Distribution**: Single GitHub Actions pipeline builds native `amd64`/`arm64` static musl binaries once for both `gcr.io/distroless/static-debian12:nonroot` Docker images (`ghcr.io/izacus/urdash`) and GitHub Releases.
