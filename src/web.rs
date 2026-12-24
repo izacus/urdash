@@ -597,6 +597,48 @@ fn format_quota_label(raw: &str) -> String {
     s.to_string()
 }
 
+fn is_internal_upstream_host(host: &str) -> bool {
+    let bare = host
+        .trim()
+        .trim_start_matches('[')
+        .split(']')
+        .next()
+        .unwrap_or(host)
+        .split(':')
+        .next()
+        .unwrap_or(host)
+        .to_ascii_lowercase();
+    matches!(
+        bare.as_str(),
+        "" | "localhost" | "127.0.0.1" | "::1" | "0.0.0.0" | "host.docker.internal"
+    ) || !bare.contains('.')
+}
+
+fn display_server_host(headers: &HeaderMap, api_base_url: &str) -> String {
+    let req_host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()));
+
+    if let Some(h) = req_host {
+        return h.to_string();
+    }
+
+    let upstream_host = api_base_url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or("");
+    if !is_internal_upstream_host(upstream_host) {
+        return upstream_host.to_string();
+    }
+    "UrBackup Server".into()
+}
+
 struct LiveContext {
     store: MockStore,
     live: Option<(Arc<dyn UrBackupApi>, String)>,
@@ -708,14 +750,7 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
             .sum();
     }
 
-    let host = api
-        .base_url()
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .split('/')
-        .next()
-        .unwrap_or("urbackup")
-        .to_string();
+    let host = display_server_host(headers, api.base_url());
 
     let server_settings_map = settings_res.unwrap_or_default();
     let get_str = |k: &str| -> String {
@@ -2141,11 +2176,11 @@ async fn search_index_get(State(state): State<Arc<AppState>>, headers: HeaderMap
     ([(header::CONTENT_TYPE, "application/json")], json_body).into_response()
 }
 
-async fn login_get(State(state): State<Arc<AppState>>) -> Response {
+async fn login_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let server_url = state
         .api
         .as_ref()
-        .map(|a| a.base_url().to_string())
+        .map(|a| display_server_host(&headers, a.base_url()))
         .unwrap_or_else(|| "Mock mode (set URBACKUP_URL for live server)".into());
     HtmlTemplate(LoginTemplate {
         server_url,
@@ -2177,7 +2212,7 @@ async fn login_post(
         Err(err) => (
             StatusCode::UNAUTHORIZED,
             HtmlTemplate(LoginTemplate {
-                server_url: api.base_url().to_string(),
+                server_url: display_server_host(&headers, api.base_url()),
                 error_msg: err.to_string(),
             }),
         )
@@ -2196,18 +2231,11 @@ async fn logout_post(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     res
 }
 
-async fn not_found(State(state): State<Arc<AppState>>) -> Response {
+async fn not_found(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let mut overview = state.mock.overview.clone();
     let (clients_count, active_jobs_count) = if let Some(api) = &state.api {
         overview.mock_mode = false;
-        overview.server_host = api
-            .base_url()
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .split('/')
-            .next()
-            .unwrap_or("urbackup")
-            .to_string();
+        overview.server_host = display_server_host(&headers, api.base_url());
         (0, 0)
     } else {
         (state.mock.clients.len(), state.mock.active_jobs.len())

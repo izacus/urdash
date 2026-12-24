@@ -709,10 +709,39 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             );
         }
 
-        // Login page also renders top progress bar and loads app.js for double-tap guard
-        let (_, _, login_html) = get_page("/login").await;
+        // Login page also renders top progress bar, loads app.js, and hides internal Docker/loopback upstream URLs
+        let r_login_page = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/login")
+                    .header("x-forwarded-host", "backup.virag.si")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let login_html = String::from_utf8_lossy(
+            &r_login_page.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
         assert!(login_html.contains("id=\"urdash-progress-bar\""));
         assert!(login_html.contains("/static/js/app.js"));
+        assert!(login_html.contains("backup.virag.si"));
+        assert!(!login_html.contains("127.0.0.1"));
+
+        // Without Host header, internal loopback upstream falls back to "UrBackup Server"
+        let r_login_nohost = app
+            .clone()
+            .oneshot(Request::builder().uri("/login").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let login_nohost_html = String::from_utf8_lossy(
+            &r_login_nohost.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(login_nohost_html.contains("UrBackup Server"));
+        assert!(!login_nohost_html.contains("127.0.0.1"));
 
         // 2. Live settings hydration shows upstream /live-backups instead of mock /backups
         let r_set = app
