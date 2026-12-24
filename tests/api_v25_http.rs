@@ -25,7 +25,7 @@ async fn full_v25_http_roundtrip_login_status_settings_save_and_expiry() {
     // Valid ses fetches status
     let snap = client.status(&session.ses).await.unwrap();
     assert_eq!(snap.clients.len(), 2);
-    assert_eq!(snap.clients[0].name, "LiveCharon");
+    assert_eq!(snap.clients[0].name, "LiveLaptop");
 
     // Save settings serializes multiline exclude_files into UrBackup semicolon format
     let mut updates = HashMap::new();
@@ -57,22 +57,22 @@ async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
     let top_dir = RestoreTarget {
         client_id: 3,
         backup_id: 50,
-        path: "dietpi_boot".into(),
+        path: "pi-home_boot".into(),
         is_dir: true,
     };
     let top_zip = client.build_download_url("live_ses_ok", &top_dir, true);
-    assert!(top_zip.contains("a=download&clientid=3&backupid=50&path=dietpi_boot&zip=1&ses=live_ses_ok"));
+    assert!(top_zip.contains("a=download&clientid=3&backupid=50&path=pi-home_boot&zip=1&ses=live_ses_ok"));
     client.start_restore("live_ses_ok", &top_dir).await.unwrap();
 
     // 2. Sub-level folder restore & ZIP URL
     let sub_dir = RestoreTarget {
         client_id: 3,
         backup_id: 50,
-        path: "dietpi_boot/func".into(),
+        path: "pi-home_boot/func".into(),
         is_dir: true,
     };
     let sub_zip = client.build_download_url("live_ses_ok", &sub_dir, true);
-    assert!(sub_zip.contains("path=dietpi_boot/func&zip=1"));
+    assert!(sub_zip.contains("path=pi-home_boot/func&zip=1"));
     client.start_restore("live_ses_ok", &sub_dir).await.unwrap();
 
     // 3. Individual file restore & direct download URL (plus spaces/special chars)
@@ -94,10 +94,10 @@ async fn restore_api_supports_top_folder_subfolder_single_file_and_zip_urls() {
     // Verify exact upstream RPC payloads recorded
     let recorded = fake.calls.lock().unwrap();
     assert_eq!(recorded[0].0, "start_restore");
-    assert_eq!(recorded[0].1.get("path").map(|s| s.as_str()), Some("dietpi_boot"));
+    assert_eq!(recorded[0].1.get("path").map(|s| s.as_str()), Some("pi-home_boot"));
     assert_eq!(recorded[0].1.get("restore_file").map(|s| s.as_str()), Some("false"));
     assert_eq!(recorded[1].0, "start_restore");
-    assert_eq!(recorded[1].1.get("path").map(|s| s.as_str()), Some("dietpi_boot/func"));
+    assert_eq!(recorded[1].1.get("path").map(|s| s.as_str()), Some("pi-home_boot/func"));
     assert_eq!(recorded[1].1.get("restore_file").map(|s| s.as_str()), Some("false"));
     assert_eq!(recorded[2].0, "start_restore");
     assert_eq!(

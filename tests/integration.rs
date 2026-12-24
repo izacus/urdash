@@ -32,7 +32,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             "/clients",
             "/clients/add",
             "/clients/1",
-            "/clients/3?tab=backups&path=dietpi_boot",
+            "/clients/3?tab=backups&path=pi-home_boot",
             "/clients/3?tab=storage",
             "/clients/3?tab=settings",
             "/activities",
@@ -56,14 +56,14 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(body.contains("Backup Health"));
         assert!(!body.contains("Online Clients"));
         assert!(!body.contains("title=\"Has client-level settings overrides\""));
-        let dietpi_pos = body.find("DietPi").unwrap();
-        let charon_row_pos = body.find("data-href=\"/clients/1\"").unwrap();
-        assert!(dietpi_pos < charon_row_pos, "Linux servers should sort before Windows");
+        let pi_home_pos = body.find("pi-home").unwrap();
+        let laptop_row_pos = body.find("data-href=\"/clients/1\"").unwrap();
+        assert!(pi_home_pos < laptop_row_pos, "Linux servers should sort before Windows");
     }
 
     #[tokio::test]
     async fn prevents_cross_client_backup_idor_and_path_traversal_xss() {
-        // Snapshot #50 belongs to DietPi (3), NOT Charon (1)
+        // Snapshot #50 belongs to pi-home (3), NOT laptop-01 (1)
         let (_, _, body) = get_page("/clients/1?tab=backups&backup=50").await;
         assert!(!body.contains("value=\"50\""));
         assert!(body.contains("value=\"41\" selected"));
@@ -77,10 +77,10 @@ use urdash::web::{build_app, parse_env_bool, AppState};
 
     #[tokio::test]
     async fn client_settings_scope_isolation_and_invalid_tab_fallback() {
-        let (_, _, dietpi_settings) = get_page("/clients/3?tab=settings").await;
-        assert!(dietpi_settings.contains("Inherited from Linux servers"));
-        assert!(!dietpi_settings.contains("Inherited from Windows"));
-        assert!(!dietpi_settings.contains("Overridden on Charon"));
+        let (_, _, pi_home_settings) = get_page("/clients/3?tab=settings").await;
+        assert!(pi_home_settings.contains("Inherited from Linux servers"));
+        assert!(!pi_home_settings.contains("Inherited from Windows"));
+        assert!(!pi_home_settings.contains("Overridden on laptop-01"));
 
         // Unknown ?tab= must fall back to Overview, NOT Settings
         let (_, _, bogus_tab) = get_page("/clients/3?tab=bogus").await;
@@ -92,7 +92,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
     async fn logs_inspector_filters_severity_and_switches_run() {
         let (status, _, body) = get_page("/logs/inspector?log=102&level=error").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("Tartarus"));
+        assert!(body.contains("workstation-02"));
         assert!(body.contains("Cannot open locked file"));
         assert!(!body.contains("Resuming incremental file backup"));
     }
@@ -116,7 +116,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         // Default Clients tab selects first client automatically
         let (s0c, _, cli_default) = get_page("/settings?scope=client").await;
         assert_eq!(s0c, StatusCode::OK);
-        assert!(cli_default.contains("Client Policy Overrides · Charon"));
+        assert!(cli_default.contains("Client Policy Overrides · laptop-01"));
 
         let (s1, _, grp_win) = get_page("/settings?scope=group&target=Windows").await;
         assert_eq!(s1, StatusCode::OK);
@@ -124,16 +124,16 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(grp_win.contains("Overridden on Windows"));
         assert!(grp_win.contains("Group Membership · Windows"));
 
-        let (s2, _, cli_charon) = get_page("/settings?scope=client&target=1").await;
+        let (s2, _, cli_laptop) = get_page("/settings?scope=client&target=1").await;
         assert_eq!(s2, StatusCode::OK);
-        assert!(cli_charon.contains("Client Policy Overrides · Charon"));
-        assert!(cli_charon.contains("Inherited from Windows"));
-        assert!(cli_charon.contains("Overridden on Charon"));
+        assert!(cli_laptop.contains("Client Policy Overrides · laptop-01"));
+        assert!(cli_laptop.contains("Inherited from Windows"));
+        assert!(cli_laptop.contains("Overridden on laptop-01"));
 
-        let (s3, _, cli_dietpi) = get_page("/settings?scope=client&target=3").await;
+        let (s3, _, cli_pi_home) = get_page("/settings?scope=client&target=3").await;
         assert_eq!(s3, StatusCode::OK);
-        assert!(cli_dietpi.contains("Inherited from Linux servers"));
-        assert!(!cli_dietpi.contains("Overridden on Charon"));
+        assert!(cli_pi_home.contains("Inherited from Linux servers"));
+        assert!(!cli_pi_home.contains("Overridden on laptop-01"));
 
         // Invalid scope/target falls back safely to Server Defaults
         let (s4, _, fallback) = get_page("/settings?scope=group&target=DoesNotExist").await;
@@ -162,13 +162,13 @@ use urdash::web::{build_app, parse_env_bool, AppState};
     #[tokio::test]
     async fn restore_suite_covers_top_folder_subfolder_file_zip_and_original_destination() {
         // 1. UI exposes snapshot history switcher + both .ZIP and Restore to Client at every level
-        let (st, _, html) = get_page("/clients/3?tab=backups&backup=43&path=dietpi_boot").await;
+        let (st, _, html) = get_page("/clients/3?tab=backups&backup=43&path=pi-home_boot").await;
         assert_eq!(st, StatusCode::OK);
         assert!(html.contains("data-snapshot-switcher"));
         assert!(html.contains("Download .ZIP"));
         assert!(html.contains("Restore to Client"));
-        assert!(html.contains("dietpi_boot/func"));
-        assert!(html.contains("dietpi-config"));
+        assert!(html.contains("pi-home_boot/func"));
+        assert!(html.contains("pi-home-config"));
 
         // Helper for POST form submission
         let post_restore = |uri: &str, body: &str| {
@@ -201,15 +201,15 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         // 2. Restore whole top-level folder from root stays at root (does not navigate deeper)
         let (s_top, loc_top) = post_restore(
             "/clients/3/restore",
-            "backup_id=50&path=dietpi_boot&return_path=&is_dir=true&mode=original",
+            "backup_id=50&path=pi-home_boot&return_path=&is_dir=true&mode=original",
         )
         .await;
         assert_eq!(s_top, StatusCode::SEE_OTHER);
-        assert!(!loc_top.contains("&path=dietpi_boot"));
-        assert!(loc_top.contains("restored_path=dietpi_boot&restore=mock"));
+        assert!(!loc_top.contains("&path=pi-home_boot"));
+        assert!(loc_top.contains("restored_path=pi-home_boot&restore=mock"));
 
         let (s_top_zip, hdrs_top_zip, _) =
-            get_page("/clients/3/download?backup=50&path=dietpi_boot&zip=1").await;
+            get_page("/clients/3/download?backup=50&path=pi-home_boot&zip=1").await;
         assert_eq!(s_top_zip, StatusCode::OK);
         assert_eq!(hdrs_top_zip.get(header::CONTENT_TYPE).unwrap(), "application/zip");
         assert!(hdrs_top_zip
@@ -217,19 +217,19 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             .unwrap()
             .to_str()
             .unwrap()
-            .contains("dietpi_boot_backup_50.zip"));
+            .contains("pi-home_boot_backup_50.zip"));
 
         // 3. Restore sub-level folder from parent stays in parent folder
         let (s_sub, loc_sub) = post_restore(
             "/clients/3/restore",
-            "backup_id=43&path=dietpi_boot/func&return_path=dietpi_boot&is_dir=true&mode=original",
+            "backup_id=43&path=pi-home_boot/func&return_path=pi-home_boot&is_dir=true&mode=original",
         )
         .await;
         assert_eq!(s_sub, StatusCode::SEE_OTHER);
-        assert!(loc_sub.contains("&path=dietpi_boot&restored_path=dietpi_boot/func&restore=mock"));
+        assert!(loc_sub.contains("&path=pi-home_boot&restored_path=pi-home_boot/func&restore=mock"));
 
         let (s_sub_zip, hdrs_sub_zip, _) =
-            get_page("/clients/3/download?backup=43&path=dietpi_boot/func&zip=1").await;
+            get_page("/clients/3/download?backup=43&path=pi-home_boot/func&zip=1").await;
         assert_eq!(s_sub_zip, StatusCode::OK);
         assert!(hdrs_sub_zip
             .get(header::CONTENT_DISPOSITION)
@@ -241,14 +241,14 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         // 4. Restore individual file stays in parent folder (does not navigate into file)
         let (s_file, loc_file) = post_restore(
             "/clients/3/restore",
-            "backup_id=50&path=dietpi_boot/dietpi-config&return_path=dietpi_boot&is_dir=false&mode=original",
+            "backup_id=50&path=pi-home_boot/pi-home-config&return_path=pi-home_boot&is_dir=false&mode=original",
         )
         .await;
         assert_eq!(s_file, StatusCode::SEE_OTHER);
-        assert!(loc_file.contains("&path=dietpi_boot&restored_path=dietpi_boot/dietpi-config&restore=mock"));
+        assert!(loc_file.contains("&path=pi-home_boot&restored_path=pi-home_boot/pi-home-config&restore=mock"));
 
         let (s_raw, hdrs_raw, _) =
-            get_page("/clients/3/download?backup=50&path=dietpi_boot/dietpi-config&zip=0").await;
+            get_page("/clients/3/download?backup=50&path=pi-home_boot/pi-home-config&zip=0").await;
         assert_eq!(s_raw, StatusCode::OK);
         assert_eq!(hdrs_raw.get(header::CONTENT_TYPE).unwrap(), "application/octet-stream");
         assert!(hdrs_raw
@@ -256,21 +256,21 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             .unwrap()
             .to_str()
             .unwrap()
-            .contains("filename=\"dietpi-config\""));
+            .contains("filename=\"pi-home-config\""));
 
-        // 5. Offline client (Tartarus #2): push-restore rejected (409), .ZIP download still allowed (200)
+        // 5. Offline client (workstation-02 #2): push-restore rejected (409), .ZIP download still allowed (200)
         let (s_off, _) =
             post_restore("/clients/2/restore", "backup_id=56&path=Users&is_dir=true&mode=original").await;
         assert_eq!(s_off, StatusCode::CONFLICT);
         let (s_off_zip, _, _) = get_page("/clients/2/download?backup=56&path=Users&zip=1").await;
         assert_eq!(s_off_zip, StatusCode::OK);
 
-        // 6. Cross-client backup IDOR blocked (Charon #1 cannot restore DietPi's snapshot #50)
+        // 6. Cross-client backup IDOR blocked (laptop-01 #1 cannot restore pi-home's snapshot #50)
         let (s_idor_post, _) =
-            post_restore("/clients/1/restore", "backup_id=50&path=dietpi_boot&is_dir=true&mode=original").await;
+            post_restore("/clients/1/restore", "backup_id=50&path=pi-home_boot&is_dir=true&mode=original").await;
         assert_eq!(s_idor_post, StatusCode::NOT_FOUND);
         let (s_idor_get, _, _) =
-            get_page("/clients/1/download?backup=50&path=dietpi_boot&zip=1").await;
+            get_page("/clients/1/download?backup=50&path=pi-home_boot&zip=1").await;
         assert_eq!(s_idor_get, StatusCode::NOT_FOUND);
     }
 
@@ -315,7 +315,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             }
         };
 
-        // DietPi (3, online) + Naiad (4, online) + Tartarus (2, offline) + Charon (1, busy)
+        // pi-home (3, online) + web-srv-01 (4, online) + workstation-02 (2, offline) + laptop-01 (1, busy)
         let (s1, loc1) = post_bulk("backup_type=full_file&client_ids=3&client_ids=4&client_ids=2&client_ids=1").await;
         assert_eq!(s1, StatusCode::SEE_OTHER);
         assert!(loc1.contains("btype=full_file&count=2&skipped=2"));
@@ -456,7 +456,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             &r_dash.into_body().collect().await.unwrap().to_bytes(),
         )
         .to_string();
-        assert!(dash_html.contains("LiveCharon"));
+        assert!(dash_html.contains("LiveLaptop"));
         assert!(dash_html.contains("LIVE"));
         assert!(dash_html.contains("Sign out"));
 
@@ -559,7 +559,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
 
     #[tokio::test]
     async fn dashboard_only_warns_on_failed_backup_and_renders_live_poll_and_data_ts() {
-        // FakeUrBackup returns LiveCharon with file_ok=1 AND 1 non-fatal log error
+        // FakeUrBackup returns LiveLaptop with file_ok=1 AND 1 non-fatal log error
         let fake = FakeUrBackup::spawn("topsecret").await;
         let api = create_client_with_options(
             fake.base_url.clone(),
@@ -715,7 +715,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             .oneshot(
                 Request::builder()
                     .uri("/login")
-                    .header("x-forwarded-host", "backup.virag.si")
+                    .header("x-forwarded-host", "backup.example.com")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -727,7 +727,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         .to_string();
         assert!(login_html.contains("id=\"urdash-progress-bar\""));
         assert!(login_html.contains("/static/js/app.js"));
-        assert!(login_html.contains("backup.virag.si"));
+        assert!(login_html.contains("backup.example.com"));
         assert!(!login_html.contains("127.0.0.1"));
 
         // Without Host header, internal loopback upstream falls back to "UrBackup Server"
@@ -988,9 +988,9 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             &r_idx.into_body().collect().await.unwrap().to_bytes(),
         )
         .to_string();
-        assert!(idx_json.contains("LiveCharon"));
-        assert!(idx_json.contains("LiveNaiad"));
-        assert!(!idx_json.contains("DietPi"));
+        assert!(idx_json.contains("LiveLaptop"));
+        assert!(idx_json.contains("LiveWebSrv"));
+        assert!(!idx_json.contains("pi-home"));
 
         // Verify all upstream RPC actions were actually invoked
         let calls = fake.calls.lock().unwrap();

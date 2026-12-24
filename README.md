@@ -2,6 +2,8 @@
 
 A fast, single-binary, responsive external web UI for **UrBackup Server (tested on 2.5.39)** built in Rust (`axum` + `askama` + `reqwest`/`rustls` + `rust-embed`) with zero Node/npm runtime or build dependencies.
 
+![UrDash Dashboard](docs/screenshot-dashboard.png)
+
 ## Features
 - Single Rust binary (~10 MB multi-arch `amd64`/`arm64` distroless Docker image, zero runtime dependencies)
 - HTTP (`:3000`) and self-signed HTTPS (`:3443`) served simultaneously

@@ -36,7 +36,7 @@ test("isSafeInternalUrl blocks open redirects, javascript:, protocol-relative, a
 test("filterCommands filters safely and drops unsafe URLs", () => {
   const cmds = [
     { label: "Dashboard", hint: "Overview", url: "/" },
-    { label: "Client: DietPi", hint: "Linux servers", url: "/clients/3" },
+    { label: "Client: pi-home", hint: "Linux servers", url: "/clients/3" },
     { label: "Evil", hint: "Linux", url: "javascript:alert(1)" },
     { label: "Redirect", hint: "Linux", url: "//evil.com" },
   ];
@@ -77,15 +77,15 @@ test("buildLogInspectorPaths validates numeric IDs and normalizes levels", () =>
 });
 
 test("buildInstallerArtifacts encodes client names and prevents shell injection", () => {
-  const def = Core.buildInstallerArtifacts("   ", "backup.virag.si");
+  const def = Core.buildInstallerArtifacts("   ", "backup.example.com");
   assert.equal(def.name, "workstation-01");
-  assert.match(def.winUrl, /^https:\/\/backup\.virag\.si\/x\?a=download_client&clientname=workstation-01&os=windows/);
+  assert.match(def.winUrl, /^https:\/\/backup\.example\.com\/x\?a=download_client&clientname=workstation-01&os=windows/);
 
   // Attempt shell injection via client name and host
-  const hostile = Core.buildInstallerArtifacts("pc'$(rm -rf /)`id`", "https://backup.virag.si/foo;rm -rf /");
-  assert.equal(hostile.host, "backup.virag.si");
+  const hostile = Core.buildInstallerArtifacts("pc'$(rm -rf /)`id`", "https://backup.example.com/foo;rm -rf /");
+  assert.equal(hostile.host, "backup.example.com");
   // Single quotes in POSIX sh command prevent $(...) and backtick expansion
-  assert.match(hostile.linCmd, /wget 'https:\/\/backup\.virag\.si\/x\?a=download_client&clientname=/);
+  assert.match(hostile.linCmd, /wget 'https:\/\/backup\.example\.com\/x\?a=download_client&clientname=/);
   assert.ok(!hostile.winUrl.includes(" "));
   assert.ok(!hostile.winUrl.includes("$("));
   assert.ok(!hostile.linCmd.includes(";rm"));
@@ -101,7 +101,7 @@ test("shouldNavigateRowClick respects interactive children, text selection, and 
     false
   );
   assert.equal(
-    Core.shouldNavigateRowClick({ hasInteractiveAncestor: false, selectedText: "Charon", href: "/clients/1" }),
+    Core.shouldNavigateRowClick({ hasInteractiveAncestor: false, selectedText: "laptop-01", href: "/clients/1" }),
     false
   );
   assert.equal(
@@ -111,23 +111,23 @@ test("shouldNavigateRowClick respects interactive children, text selection, and 
 });
 
 test("matchTableRows handles case-insensitive search, trimming, and empty queries", () => {
-  const rows = ["Charon Windows 79.92 GiB", "DietPi Linux servers 3.68 GiB"];
+  const rows = ["laptop-01 Windows 79.92 GiB", "pi-home Linux servers 3.68 GiB"];
   assert.deepEqual(Core.matchTableRows(rows, ""), [true, true]);
-  assert.deepEqual(Core.matchTableRows(rows, "  dietpi "), [false, true]);
+  assert.deepEqual(Core.matchTableRows(rows, "  pi-home "), [false, true]);
   assert.deepEqual(Core.matchTableRows(rows, "missing"), [false, false]);
   assert.deepEqual(Core.matchTableRows(null, "a"), []);
 });
 
 test("computeOverrideToggle locks/unlocks fields and restores inherited value on reset", () => {
-  const unlocked = Core.computeOverrideToggle(false, "Charon", "Inherited from Windows", "*/node_modules/*");
+  const unlocked = Core.computeOverrideToggle(false, "laptop-01", "Inherited from Windows", "*/node_modules/*");
   assert.equal(unlocked.overridden, true);
   assert.equal(unlocked.disabled, false);
-  assert.equal(unlocked.badgeText, "Overridden on Charon");
+  assert.equal(unlocked.badgeText, "Overridden on laptop-01");
   assert.equal(unlocked.badgeKind, "warn");
   assert.equal(unlocked.buttonText, "Reset");
   assert.equal(unlocked.restoreValue, null);
 
-  const resetToGroup = Core.computeOverrideToggle(true, "Charon", "Inherited from Windows", "*/node_modules/*");
+  const resetToGroup = Core.computeOverrideToggle(true, "laptop-01", "Inherited from Windows", "*/node_modules/*");
   assert.equal(resetToGroup.overridden, false);
   assert.equal(resetToGroup.disabled, true);
   assert.equal(resetToGroup.badgeText, "Inherited from Windows");
@@ -142,16 +142,16 @@ test("computeOverrideToggle locks/unlocks fields and restores inherited value on
 
 test("buildSnapshotSwitchUrl preserves folder path and blocks traversal/invalid IDs", () => {
   assert.equal(
-    Core.buildSnapshotSwitchUrl(3, 43, "dietpi_boot/func"),
-    "/clients/3?tab=backups&backup=43&path=dietpi_boot%2Ffunc"
+    Core.buildSnapshotSwitchUrl(3, 43, "pi-home_boot/func"),
+    "/clients/3?tab=backups&backup=43&path=pi-home_boot%2Ffunc"
   );
   assert.equal(
     Core.buildSnapshotSwitchUrl("3", "50", ""),
     "/clients/3?tab=backups&backup=50"
   );
   assert.equal(
-    Core.buildSnapshotSwitchUrl(3, 50, "../../dietpi_boot/./func"),
-    "/clients/3?tab=backups&backup=50&path=dietpi_boot%2Ffunc"
+    Core.buildSnapshotSwitchUrl(3, 50, "../../pi-home_boot/./func"),
+    "/clients/3?tab=backups&backup=50&path=pi-home_boot%2Ffunc"
   );
   assert.equal(Core.buildSnapshotSwitchUrl("bad", 50, "etc"), null);
   assert.equal(Core.buildSnapshotSwitchUrl(3, "50&evil=1", "etc"), null);

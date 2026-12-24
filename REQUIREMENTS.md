@@ -17,7 +17,7 @@ Build a modern, fast, responsive external web UI (**UrDash**) for **UrBackup Ser
 | `URDASH_TLS_HOSTS` | *(localhost, 127.0.0.1, ::1)* | Comma-separated extra hostnames/IPs to include as SANs in the self-signed certificate |
 | `URDASH_TLS_DISABLE` | `false` | Set to `1` / `true` to serve plain HTTP (e.g. behind a TLS-terminating reverse proxy) |
 | `URDASH_SESSION_IDLE_SECS` | `1800` | Sliding idle session timeout in seconds (mirrors UrBackup's 30-minute default) |
-| `URBACKUP_URL` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.virag.si`) |
+| `URBACKUP_URL` | *(unset → mock mode)* | Base URL of upstream UrBackup Server (e.g. `https://backup.example.com`) |
 | `URBACKUP_INSECURE_TLS` | `false` | Set to `1` / `true` / `yes` to disable upstream HTTPS certificate verification (e.g. self-signed certs); strict TLS verification is always enabled by default |
 
 ---

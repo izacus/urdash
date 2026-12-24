@@ -33,7 +33,7 @@ pub struct AppState {
 impl AppState {
     pub fn mock_only() -> Self {
         Self {
-            mock: MockStore::from_backup_virag_si(),
+            mock: MockStore::demo_dataset(),
             api: None,
             sessions: Arc::new(SessionStore::new()),
             server_tls: false,
@@ -58,7 +58,7 @@ impl AppState {
         server_tls: bool,
     ) -> Self {
         Self {
-            mock: MockStore::from_backup_virag_si(),
+            mock: MockStore::demo_dataset(),
             api,
             sessions,
             server_tls,

@@ -73,14 +73,14 @@ impl FakeUrBackup {
                         "status" => Json(json!({
                             "status": [
                                 {
-                                    "id": 1, "name": "LiveCharon", "groupname": "Windows",
+                                    "id": 1, "name": "LiveLaptop", "groupname": "Windows",
                                     "ip": "100.64.0.14", "online": 1, "lastseen": 1766503140,
                                     "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 1,
                                     "os_simple": "Windows", "os_version_string": "Win 11",
                                     "client_version_string": "2.5.32"
                                 },
                                 {
-                                    "id": 99, "name": "LiveNaiad", "groupname": "Linux",
+                                    "id": 99, "name": "LiveWebSrv", "groupname": "Linux",
                                     "ip": "100.64.0.99", "online": 1, "lastseen": 1766503140,
                                     "lastbackup": 1766320200, "file_ok": 1, "image_disabled": 0,
                                     "os_simple": "Linux", "os_version_string": "Debian 12",
@@ -94,7 +94,7 @@ impl FakeUrBackup {
                             let pc = if indexing.load(Ordering::SeqCst) { -1 } else { 42 };
                             Json(json!({
                                 "progress": [{
-                                    "id": 88, "clientid": 1, "name": "LiveCharon", "action": 1,
+                                    "id": 88, "clientid": 1, "name": "LiveLaptop", "action": 1,
                                     "pcdone": pc, "done_bytes": 500000000, "total_bytes": 1200000000,
                                     "eta_ms": 180000, "details": "Users"
                                 }],
@@ -103,8 +103,8 @@ impl FakeUrBackup {
                         }
                         "usage" => Json(json!({
                             "usage": [
-                                {"name": "LiveCharon", "files": 8.58134e+10, "images": 0, "used": 8.58134e+10},
-                                {"name": "LiveNaiad", "files": 1.2e+10, "images": 0, "used": 1.2e+10}
+                                {"name": "LiveLaptop", "files": 8.58134e+10, "images": 0, "used": 8.58134e+10},
+                                {"name": "LiveWebSrv", "files": 1.2e+10, "images": 0, "used": 1.2e+10}
                             ]
                         })),
                         "usagegraph" => Json(json!({
@@ -113,11 +113,11 @@ impl FakeUrBackup {
                         "logs" => {
                             if body.contains_key("logid") {
                                 Json(json!({
-                                    "log": {"clientname": "LiveCharon", "data": "0-1000-Start\n2-1001-Live disk error\n"}
+                                    "log": {"clientname": "LiveLaptop", "data": "0-1000-Start\n2-1001-Live disk error\n"}
                                 }))
                             } else {
                                 Json(json!({
-                                    "logs": [{"id": 501, "name": "LiveCharon", "time": 1766493360, "errors": 1, "warnings": 0, "image": 0, "incremental": 1}]
+                                    "logs": [{"id": 501, "name": "LiveLaptop", "time": 1766493360, "errors": 1, "warnings": 0, "image": 0, "incremental": 1}]
                                 }))
                             }
                         }

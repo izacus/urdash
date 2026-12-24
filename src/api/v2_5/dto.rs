@@ -484,7 +484,7 @@ mod tests {
         let status_json = r##"{
             "status": [{
                 "id": 1,
-                "name": "Charon",
+                "name": "laptop-01",
                 "groupname": "Windows",
                 "ip": "100.64.0.14",
                 "online": 1,
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn parses_progress_backups_logs_usage_and_patterns() {
         let p: ProgressResponse = parse_rpc_response(
-            r#"{"progress":[{"id":58,"clientid":1,"name":"Charon","action":1,"pcdone":11,"done_bytes":100,"total_bytes":1000}],"lastacts":[{"id":42,"clientid":2,"name":"Tartarus","action":7,"size_bytes":-57032000}]}"#,
+            r#"{"progress":[{"id":58,"clientid":1,"name":"laptop-01","action":1,"pcdone":11,"done_bytes":100,"total_bytes":1000}],"lastacts":[{"id":42,"clientid":2,"name":"workstation-02","action":7,"size_bytes":-57032000}]}"#,
         )
         .unwrap();
         assert_eq!(p.lastacts[0].size_bytes, -57032000);
@@ -531,8 +531,8 @@ mod tests {
             "*/node_modules/*;*.tmp"
         );
         assert_eq!(
-            build_rpc_url("https://backup.virag.si/", "settings"),
-            "https://backup.virag.si/x?a=settings"
+            build_rpc_url("https://backup.example.com/", "settings"),
+            "https://backup.example.com/x?a=settings"
         );
     }
 }

@@ -74,7 +74,7 @@
       .replace(/^https?:\/\//i, "")
       .split("/")[0]
       .replace(/[^A-Za-z0-9.\-:\[\]]/g, "");
-    return cleaned || "backup.virag.si";
+    return cleaned || "backup.example.com";
   }
 
   function buildInstallerArtifacts(rawClientName, rawServerHost) {
