@@ -276,6 +276,7 @@ struct ClientDetailTemplate<'a> {
     files: Vec<FileEntry>,
     client_storage_svg: String,
     setting_sections: Vec<SettingSection>,
+    settings_load_error: bool,
 }
 
 #[derive(Template)]
@@ -384,6 +385,7 @@ struct SettingsTemplate<'a> {
     inheritance_chain: String,
     is_scoped: bool,
     save_banner: String,
+    settings_load_error: bool,
     selected_group: Option<GroupInfo>,
     setting_sections: Vec<SettingSection>,
     groups: &'a [GroupInfo],
@@ -1711,6 +1713,7 @@ async fn client_detail(
     };
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
     let mut client_fields = store.effective_settings_for(client);
+    let mut settings_load_error = false;
     if active_tab == "settings" {
         if let Some((api, ses)) = &ctx.live {
             let (inh_label, inh_src) =
@@ -1726,6 +1729,7 @@ async fn client_detail(
                         apply_live_settings(client_fields, &live_map, &client.name, "client");
                 }
                 Err(err) => {
+                    settings_load_error = true;
                     crate::log_warn!(
                         "settings",
                         "Failed to load live client settings (client_id={id}): {err}"
@@ -1764,6 +1768,7 @@ async fn client_detail(
         files,
         client_storage_svg,
         setting_sections,
+        settings_load_error,
     })
     .into_response()
 }
@@ -2737,6 +2742,7 @@ async fn settings(
         };
 
     let mut fields = fields;
+    let mut settings_load_error = false;
     if let Some((api, ses)) = &ctx.live {
         match active_scope.as_str() {
             "group" => {
@@ -2749,6 +2755,7 @@ async fn settings(
                         fields = apply_live_settings(fields, &live_map, &scope_name, "group");
                     }
                     Err(err) => {
+                        settings_load_error = true;
                         crate::log_warn!(
                             "settings",
                             "Failed to load live group settings (group={scope_target}): {err}"
@@ -2774,6 +2781,7 @@ async fn settings(
                         fields = apply_live_settings(fields, &live_map, &scope_name, "client");
                     }
                     Err(err) => {
+                        settings_load_error = true;
                         crate::log_warn!(
                             "settings",
                             "Failed to load live client settings (client_id={cid}): {err}"
@@ -2791,6 +2799,7 @@ async fn settings(
                             fields = apply_live_settings(fields, &live_map, &scope_name, "server");
                         }
                         Err(err) => {
+                            settings_load_error = true;
                             crate::log_warn!(
                                 "settings",
                                 "Failed to load live server settings: {err}"
@@ -2822,6 +2831,7 @@ async fn settings(
         inheritance_chain,
         is_scoped,
         save_banner,
+        settings_load_error,
         selected_group,
         setting_sections: group_settings_by_category(fields),
         groups: &store.groups,

@@ -13,9 +13,15 @@
     {% if is_scoped %}
       <button type="button" class="btn" data-confirm="Reset all overrides on {{ scope_name }} back to inherited defaults?" data-reset-all-overrides="settings-list">Reset All</button>
     {% endif %}
-    <button type="submit" form="settings-form" class="btn btn-primary">Save {{ scope_title }}</button>
+    <button type="submit" form="settings-form" class="btn btn-primary" {% if settings_load_error %}disabled title="Settings failed to load from UrBackup server"{% endif %}>Save {{ scope_title }}</button>
   </div>
 </div>
+
+{% if settings_load_error %}
+<div class="card card-pad" role="alert" style="border-color:var(--err);background:var(--err-soft);color:var(--err);font-size:13px;font-weight:600">
+  Could not load live settings from UrBackup server — saving is disabled to prevent overwriting server settings.
+</div>
+{% endif %}
 
 {% if !save_banner.is_empty() %}
 <div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">

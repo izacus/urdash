@@ -441,9 +441,14 @@
           <span class="muted mono" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
           <a href="/settings?scope=group&amp;target={{ client.encoded_group() }}" class="btn btn-sm">Edit {{ client.group }} Group</a>
           <button type="button" class="btn btn-sm" data-confirm="Reset all overrides on {{ client.name }} back to inherited defaults?" data-reset-all-overrides="client-settings-list">Reset All</button>
-          <button type="submit" class="btn btn-sm btn-primary">Save Overrides</button>
+          <button type="submit" class="btn btn-sm btn-primary" {% if settings_load_error %}disabled title="Settings failed to load from UrBackup server"{% endif %}>Save Overrides</button>
         </div>
       </div>
+      {% if settings_load_error %}
+      <div class="card-pad" role="alert" style="border-bottom:1px solid var(--border);background:var(--err-soft);color:var(--err);font-size:13px;font-weight:600">
+        Could not load live settings from UrBackup server — saving is disabled to prevent overwriting client settings.
+      </div>
+      {% endif %}
       {% for sec in setting_sections %}
       <div class="setting-section">
         <div class="setting-section-header">{{ sec.name }}</div>
