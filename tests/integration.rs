@@ -173,8 +173,11 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         assert!(html.contains("data-snapshot-switcher"));
         assert!(html.contains("Download .ZIP"));
         assert!(html.contains("Restore to Client"));
-        assert!(html.contains("pi-home_boot/func"));
+        assert!(html.contains(
+            "class=\"clickable-row\" data-href=\"/clients/3?tab=backups&amp;backup=43&amp;path=pi-home_boot/func\""
+        ));
         assert!(html.contains("pi-home-config"));
+        assert!(!html.contains(">Open</a>"));
 
         // Helper for POST form submission
         let post_restore = |uri: &str, body: &str| {

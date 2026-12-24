@@ -237,7 +237,7 @@
           <thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th style="text-align:right">Restore / Download</th></tr></thead>
           <tbody>
             {% for f in files %}
-            <tr>
+            <tr {% if f.is_dir %}class="clickable-row" data-href="/clients/{{ client.id }}?tab=backups&amp;backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}"{% endif %}>
               <td class="mono">
                 {% if f.is_dir %}
                   <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}" class="cell-link file-name-cell">
@@ -251,7 +251,6 @@
               <td class="mono muted nowrap" style="font-size:12px" data-ts="{{ f.modified }}">{{ f.modified }}</td>
               <td class="nowrap" style="text-align:right">
                 {% if f.is_dir %}
-                  <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}" class="btn btn-sm">Open</a>
                   <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=1" class="btn btn-sm" title="Download folder as .ZIP">.ZIP</a>
                 {% else %}
                   <a href="/clients/{{ client.id }}/download?backup={{ selected_backup_id }}&amp;path={{ f.encoded_path }}&amp;zip=0" class="btn btn-sm" title="Download file">File</a>
