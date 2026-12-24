@@ -1570,6 +1570,127 @@ use urdash::web::{build_app, parse_env_bool, AppState};
     }
 
     #[tokio::test]
+    async fn live_settings_save_persists_nested_exclude_files_patterns() {
+        let fake = FakeUrBackup::spawn("hunter2").await;
+        let api = urdash::api::create_client(&fake.base_url, urdash::api::ServerApiVersion::V2_5);
+        let app = build_app(Arc::new(AppState::configure(Some(api), 1800, false)));
+
+        // Sign in
+        let r_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=hunter2"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_login.status(), StatusCode::SEE_OTHER);
+        let cookie = r_login
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        // 1. Server scope: add /usr/local/var/urbackup/data/* on a new line and save
+        let r_save = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "_scope=server&_target=&exclude_files=*%3A%5Cpagefile.sys%0A%2Fusr%2Flocal%2Fvar%2Furbackup%2Fdata%2F*",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_save.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r_save.headers().get(header::LOCATION).unwrap(),
+            "/settings?saved=ok"
+        );
+
+        // 2. Reload /settings: nested {"value": "...;/usr/local/var/urbackup/data/*"} MUST be rendered
+        let r_get = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings?saved=ok")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_get.status(), StatusCode::OK);
+        let html = String::from_utf8_lossy(&r_get.into_body().collect().await.unwrap().to_bytes()).to_string();
+        assert!(
+            html.contains("/usr/local/var/urbackup/data/*"),
+            "saved exclude_files line must persist after reload"
+        );
+
+        // 3. Client scope (use=2 inherited): inherits the saved server value via value_group
+        let r_cli_inh = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings?scope=client&target=99")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html_inh = String::from_utf8_lossy(&r_cli_inh.into_body().collect().await.unwrap().to_bytes()).to_string();
+        assert!(html_inh.contains("/usr/local/var/urbackup/data/*"));
+
+        // 4. Client scope override (use=1): save custom client exclusion and verify it persists & shows overridden
+        let r_cli_save = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/settings")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "_scope=client&_target=99&exclude_files=%2Fvar%2Fcache%2F*",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_cli_save.status(), StatusCode::SEE_OTHER);
+
+        let r_cli_ovr = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings?scope=client&target=99&saved=ok")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html_ovr = String::from_utf8_lossy(&r_cli_ovr.into_body().collect().await.unwrap().to_bytes()).to_string();
+        assert!(html_ovr.contains("/var/cache/*"));
+        assert!(html_ovr.contains("Overridden on LiveWebSrv"));
+    }
+
+    #[tokio::test]
     async fn activity_detail_shows_changed_files_and_logs() {
         let app = build_app(Arc::new(AppState::mock_only()));
 

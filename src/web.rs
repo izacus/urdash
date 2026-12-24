@@ -735,6 +735,23 @@ fn notice_text(code: Option<&str>) -> String {
     }
 }
 
+fn json_scalar_to_string(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn format_setting_value(raw: String, kind: &str) -> String {
+    if kind == "list" {
+        api::v2_5::dto::split_semicolon_patterns(&raw).join("\n")
+    } else {
+        raw
+    }
+}
+
 fn apply_live_settings(
     mut fields: Vec<SettingField>,
     live_map: &serde_json::Map<String, serde_json::Value>,
@@ -744,18 +761,53 @@ fn apply_live_settings(
         return fields;
     }
     for f in &mut fields {
-        if let Some(v) = live_map.get(&f.key) {
-            let rendered = match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Bool(b) => b.to_string(),
-                serde_json::Value::Number(n) => n.to_string(),
-                _ => continue,
+        let Some(v) = live_map.get(&f.key) else {
+            continue;
+        };
+        if let Some(obj) = v.as_object() {
+            // UrBackup 2.5.x returns backup/client settings as nested objects:
+            // { "value": "...", "use": 1|2|4, "value_group": "...", "value_client": "..." }
+            // where use: 1 = c_use_value (overridden), 2 = c_use_group (inherited), 4 = c_use_value_client.
+            let use_code = obj.get("use").and_then(|u| {
+                u.as_i64()
+                    .or_else(|| u.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            });
+            let val_own = obj.get("value").and_then(json_scalar_to_string);
+            let val_group = obj.get("value_group").and_then(json_scalar_to_string);
+            let val_client = obj.get("value_client").and_then(json_scalar_to_string);
+
+            if let Some(vg) = val_group.clone() {
+                f.inherited_value = format_setting_value(vg, &f.kind);
+            }
+
+            let effective = match use_code {
+                Some(2) => val_group.or(val_own),
+                Some(4) => val_client.or(val_own).or(val_group),
+                _ => val_own.or(val_group),
             };
-            f.value = if f.kind == "list" {
-                api::v2_5::dto::split_semicolon_patterns(&rendered).join("\n")
-            } else {
-                rendered
-            };
+            if let Some(raw) = effective {
+                f.value = format_setting_value(raw, &f.kind);
+            }
+
+            if let Some(code) = use_code {
+                match code {
+                    1 => {
+                        f.is_overridden = true;
+                        f.source_label = format!("Overridden on {scope_label}");
+                    }
+                    2 => {
+                        f.is_overridden = false;
+                        f.source_label = f.inherited_label.clone();
+                    }
+                    4 => {
+                        f.is_overridden = true;
+                        f.source_label = "Configured on client".into();
+                    }
+                    _ => {}
+                }
+            }
+        } else if let Some(rendered) = json_scalar_to_string(v) {
+            f.value = format_setting_value(rendered, &f.kind);
             // Check UrBackup *_use flag if present (1 = overridden on this scope)
             let use_key = format!("{}_use", f.key);
             if let Some(use_val) = live_map.get(&use_key) {
@@ -2548,8 +2600,16 @@ async fn settings(
                 .unwrap_or(SettingsScope::Server),
             _ => SettingsScope::Server,
         };
-        if let Ok(live_map) = api.get_settings(ses, &api_scope).await {
-            fields = apply_live_settings(fields, &live_map, &scope_name);
+        match api.get_settings(ses, &api_scope).await {
+            Ok(live_map) => {
+                fields = apply_live_settings(fields, &live_map, &scope_name);
+            }
+            Err(err) => {
+                crate::log_warn!(
+                    "settings",
+                    "Failed to load live settings (scope={api_scope:?}): {err}"
+                );
+            }
         }
     }
 
@@ -2647,7 +2707,13 @@ async fn settings_post(
                 .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
             res
         }
-        Err(_) => Redirect::to(&append_query_param(&return_base, "saved", "err")).into_response(),
+        Err(err) => {
+            crate::log_error!(
+                "settings",
+                "Failed to save settings (scope={scope:?}): {err}"
+            );
+            Redirect::to(&append_query_param(&return_base, "saved", "err")).into_response()
+        }
     }
 }
 

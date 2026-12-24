@@ -37,10 +37,15 @@ impl FakeUrBackup {
         let calls: Arc<Mutex<Vec<RecordedCall>>> = Arc::new(Mutex::new(Vec::new()));
         let expire_sessions = Arc::new(AtomicBool::new(false));
         let indexing_progress = Arc::new(AtomicBool::new(false));
+        let server_excludes: Arc<Mutex<String>> =
+            Arc::new(Mutex::new("*:\\pagefile.sys;*.tmp".to_string()));
+        let client_excludes: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         let calls_ref = calls.clone();
         let expire_ref = expire_sessions.clone();
         let indexing_ref = indexing_progress.clone();
+        let server_excludes_ref = server_excludes.clone();
+        let client_excludes_ref = client_excludes.clone();
         let expected_pw = compute_login_hash(valid_password, "livesalt", "livernd", Some(100));
 
         let app = Router::new()
@@ -140,13 +145,51 @@ impl FakeUrBackup {
                                 }))
                             }
                         }
-                        "settings" => Json(json!({
-                            "settings": {
-                                "backupfolder": "/live-backups",
-                                "max_sim_backups": "4",
-                                "global_soft_fs_quota": "800G"
+                        "settings" => {
+                            let sa = body.get("sa").map(|s| s.as_str()).unwrap_or("");
+                            if sa == "general_save" {
+                                if let Some(ex) = body.get("exclude_files") {
+                                    *server_excludes_ref.lock().unwrap() = ex.clone();
+                                }
+                                Json(json!({ "saved_ok": true }))
+                            } else if sa == "clientsettings_save" {
+                                if let Some(ex) = body.get("exclude_files") {
+                                    *client_excludes_ref.lock().unwrap() = Some(ex.clone());
+                                }
+                                Json(json!({ "saved_ok": true }))
+                            } else if sa == "clientsettings" {
+                                let srv_ex = server_excludes_ref.lock().unwrap().clone();
+                                let cli_ex = client_excludes_ref.lock().unwrap().clone();
+                                let ex_obj = match cli_ex {
+                                    Some(val) => json!({
+                                        "value": val,
+                                        "value_group": srv_ex,
+                                        "use": 1
+                                    }),
+                                    None => json!({
+                                        "value": "",
+                                        "value_group": srv_ex,
+                                        "use": 2
+                                    }),
+                                };
+                                Json(json!({
+                                    "settings": {
+                                        "exclude_files": ex_obj,
+                                        "update_freq_incr": { "value": "5", "value_group": "5", "use": 2 }
+                                    }
+                                }))
+                            } else {
+                                let srv_ex = server_excludes_ref.lock().unwrap().clone();
+                                Json(json!({
+                                    "settings": {
+                                        "backupfolder": "/live-backups",
+                                        "max_sim_backups": "4",
+                                        "global_soft_fs_quota": "800G",
+                                        "exclude_files": { "value": srv_ex }
+                                    }
+                                }))
                             }
-                        })),
+                        }
                         _ => Json(json!({ "ok": true })),
                     }
                 }
