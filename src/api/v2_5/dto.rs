@@ -50,6 +50,9 @@ pub fn parse_rpc_response<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T,
             if code == 1 {
                 return Err(ApiError::SessionExpired);
             }
+            if code == 2 {
+                return Err(ApiError::AuthFailed("Invalid username or password".into()));
+            }
             return Err(ApiError::ServerError(format!("UrBackup error code {code}")));
         }
         if let Some(msg) = err.as_str() {

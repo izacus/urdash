@@ -26,7 +26,7 @@ use std::time::Duration;
 pub struct AppState {
     mock: MockStore,
     api: Option<Arc<dyn UrBackupApi>>,
-    sessions: SessionStore,
+    sessions: Arc<SessionStore>,
     server_tls: bool,
 }
 
@@ -35,7 +35,7 @@ impl AppState {
         Self {
             mock: MockStore::from_backup_virag_si(),
             api: None,
-            sessions: SessionStore::new(),
+            sessions: Arc::new(SessionStore::new()),
             server_tls: false,
         }
     }
@@ -45,10 +45,22 @@ impl AppState {
         idle_ttl_secs: u64,
         server_tls: bool,
     ) -> Self {
+        Self::configure_with_sessions(
+            api,
+            Arc::new(SessionStore::with_idle_ttl(Duration::from_secs(idle_ttl_secs))),
+            server_tls,
+        )
+    }
+
+    pub fn configure_with_sessions(
+        api: Option<Arc<dyn UrBackupApi>>,
+        sessions: Arc<SessionStore>,
+        server_tls: bool,
+    ) -> Self {
         Self {
             mock: MockStore::from_backup_virag_si(),
             api,
-            sessions: SessionStore::with_idle_ttl(Duration::from_secs(idle_ttl_secs)),
+            sessions,
             server_tls,
         }
     }
@@ -654,9 +666,17 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
 
     let secure = is_request_https(headers, state.server_tls);
     let Some(cookie_id) = extract_cookie(headers, COOKIE_NAME) else {
+        crate::log_debug!(
+            "auth",
+            "No '{COOKIE_NAME}' cookie on request (https={secure}); redirecting to /login"
+        );
         return Err(Redirect::to("/login").into_response());
     };
     let Some(session) = state.sessions.get(&cookie_id) else {
+        crate::log_debug!(
+            "auth",
+            "Session cookie not found or expired in store (https={secure}); redirecting to /login"
+        );
         let mut res = Redirect::to("/login").into_response();
         res.headers_mut()
             .insert(header::SET_COOKIE, clear_session_cookie_header(secure));
@@ -2200,9 +2220,13 @@ async fn login_post(
 
     match api.login(&form.username, &form.password).await {
         Ok(auth) => {
-            crate::log_info!("auth", "User '{}' signed in successfully", auth.username);
-            let cookie_id = state.sessions.insert(auth);
             let secure = is_request_https(&headers, state.server_tls);
+            crate::log_info!(
+                "auth",
+                "User '{}' signed in successfully (cookie_secure={secure})",
+                auth.username
+            );
+            let cookie_id = state.sessions.insert(auth);
             let mut res = Redirect::to("/").into_response();
             res.headers_mut().insert(
                 header::SET_COOKIE,

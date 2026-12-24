@@ -1,6 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
 use urdash::api::{create_client_with_options, ClientOptions, ServerApiVersion};
 use urdash::config::{Config, ParseOutcome};
+use urdash::session::SessionStore;
 use urdash::{log_error, log_info, log_warn, logging, tls};
 use urdash::web::{build_app, AppState};
 
@@ -56,20 +58,24 @@ async fn main() {
         api
     });
 
+    let shared_sessions = Arc::new(SessionStore::with_idle_ttl(Duration::from_secs(
+        cfg.session_idle_secs,
+    )));
+
     match (cfg.effective_http_bind(), cfg.effective_https_bind()) {
         (Some(http_bind), Some(https_bind)) => {
             let http_listener = bind_or_exit("HTTP", http_bind).await;
             let https_listener = bind_or_exit("HTTPS", https_bind).await;
             let acceptor = build_acceptor_or_exit(&cfg.tls_hosts);
 
-            let http_app = build_app(Arc::new(AppState::configure(
+            let http_app = build_app(Arc::new(AppState::configure_with_sessions(
                 live_api.clone(),
-                cfg.session_idle_secs,
+                shared_sessions.clone(),
                 false,
             )));
-            let https_app = build_app(Arc::new(AppState::configure(
+            let https_app = build_app(Arc::new(AppState::configure_with_sessions(
                 live_api,
-                cfg.session_idle_secs,
+                shared_sessions,
                 true,
             )));
 
