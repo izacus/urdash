@@ -543,6 +543,9 @@ async fn server_save_preserves_all_unlisted_settings_and_handles_empty_exclusion
     assert!(html.contains("/volume1/urbackup"));
     assert!(html.contains("value=\"18000\""));
     assert!(html.contains("value=\"50\""));
+    assert!(html.contains("id=\"set-default_dirs\""));
+    assert!(html.contains("/etc\n/home"));
+    assert!(html.contains("id=\"set-include_files\""));
     assert!(html.contains("/var/log/*"));
     assert!(html.contains("*.bak"));
     assert!(html.contains("id=\"set-no_images\"") && html.contains("checked"));
@@ -551,12 +554,12 @@ async fn server_save_preserves_all_unlisted_settings_and_handles_empty_exclusion
     assert!(!html.contains("*/node_modules/*"), "mock exclude must never leak");
     assert!(!html.contains("VHDZ (compressed)"), "old invalid format label must never leak");
 
-    // 2. Save updated exclude_files on Server Defaults
+    // 2. Save updated default_dirs, include_files, and exclude_files on Server Defaults
     let (st, loc) = post_form(
         &app,
         &cookie,
         "/settings",
-        "_scope=server&_target=&backupfolder=%2Fvolume1%2Furbackup&global_soft_fs_quota=90%25&max_sim_backups=4&cleanup_window=1-7%2F3-5&no_images=true&image_file_format=vhdz&update_freq_incr=18000&max_file_incr=50&exclude_files=%2Fvar%2Flog%2F*%0A%2Fusr%2Flocal%2Fvar%2Furbackup%2Fdata%2F*",
+        "_scope=server&_target=&backupfolder=%2Fvolume1%2Furbackup&global_soft_fs_quota=90%25&max_sim_backups=4&cleanup_window=1-7%2F3-5&no_images=true&image_file_format=vhdz&update_freq_incr=18000&max_file_incr=50&default_dirs=%2Fetc%0A%2Fhome%0A%2Fsrv%7Csrv%2Foptional&include_files=*.conf%0A*.md&exclude_files=%2Fvar%2Flog%2F*%0A%2Fusr%2Flocal%2Fvar%2Furbackup%2Fdata%2F*",
     )
     .await;
     assert_eq!(st, StatusCode::SEE_OTHER);
@@ -572,6 +575,11 @@ async fn server_save_preserves_all_unlisted_settings_and_handles_empty_exclusion
         assert_eq!(db.archival_rules[&0], vec!["monthly-keep-12"]);
         assert_eq!(db.rows[&(0, "update_freq_incr".into())].value, "18000");
         assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
+        assert_eq!(
+            db.rows[&(0, "default_dirs".into())].value,
+            "/etc;/home;/srv|srv/optional"
+        );
+        assert_eq!(db.rows[&(0, "include_files".into())].value, "*.conf;*.md");
         assert_eq!(
             db.rows[&(0, "exclude_files".into())].value,
             "/var/log/*;/usr/local/var/urbackup/data/*"
@@ -621,6 +629,9 @@ async fn group_read_save_reset_and_delete_never_touch_server_defaults() {
         html_linux.contains("/tmp/*\n/var/cache/*"),
         "overridden group exclude_files (use=2) must render its own patterns even when server default is empty"
     );
+    assert!(html_linux.contains("id=\"set-default_dirs\""));
+    assert!(html_linux.contains("id=\"set-include_files\""));
+    assert!(html_linux.contains("/etc\n/home"));
     assert!(html_linux.contains("Overridden on LinuxServers"));
     assert!(html_linux.contains("name=\"exclude_files.use\" value=\"2\""));
 
@@ -711,12 +722,20 @@ async fn client_inheritance_bitmasks_3_4_6_and_save_preserve_all_tiers() {
 
     // Client 42 (LinuxBox, in LinuxServers group -2):
     // - exclude_files: use=3 (merged LinuxServers /tmp/*;/var/cache/* + own /opt/scratch/*)
+    // - include_files: use=4 (configured on client = /srv/data/*)
+    // - default_dirs:  use=6 (merged value="" + value_client="/srv/app")
     // - max_file_incr: use=1 (inherited from LinuxServers = 25)
     // - update_freq_incr: use=2 (overridden on client = 7200)
     let html = get_html(&app, &cookie, "/settings?scope=client&target=42").await;
     assert!(html.contains("/tmp/*\n/var/cache/*\n/opt/scratch/*"));
     assert!(html.contains("Merged on LinuxBox"));
     assert!(html.contains("name=\"exclude_files.use\" value=\"3\""));
+    assert!(html.contains("id=\"set-include_files\""));
+    assert!(html.contains("/srv/data/*"));
+    assert!(html.contains("name=\"include_files.use\" value=\"4\""));
+    assert!(html.contains("id=\"set-default_dirs\""));
+    assert!(html.contains("/srv/app"));
+    assert!(html.contains("name=\"default_dirs.use\" value=\"6\""));
     assert!(html.contains("value=\"25\""));
     assert!(html.contains("name=\"max_file_incr.use\" value=\"1\""));
     assert!(html.contains("value=\"7200\""));
@@ -725,12 +744,20 @@ async fn client_inheritance_bitmasks_3_4_6_and_save_preserve_all_tiers() {
     assert!(!html.contains("id=\"set-no_images\""));
     assert!(!html.contains("id=\"set-image_file_format\""));
 
-    // Editing update_freq_incr while submitting untouched exclude_files.use=3 preserves use=3!
+    // Client Detail (?tab=settings) also renders default_dirs and include_files with exact live values
+    let html_detail = get_html(&app, &cookie, "/clients/42?tab=settings").await;
+    assert!(html_detail.contains("id=\"cset-default_dirs\""));
+    assert!(html_detail.contains("/srv/app"));
+    assert!(html_detail.contains("id=\"cset-include_files\""));
+    assert!(html_detail.contains("/srv/data/*"));
+
+    // Editing update_freq_incr + default_dirs while submitting untouched exclude_files.use=3 & include_files.use=4
+    // preserves their exact bitmasks and saves default_dirs as semicolon-delimited!
     let (st, loc) = post_form(
         &app,
         &cookie,
         "/settings",
-        "_scope=client&_target=42&exclude_files.use=3&exclude_files=%2Fopt%2Fscratch%2F*&update_freq_incr.use=2&update_freq_incr=14400&max_file_incr.use=1",
+        "_scope=client&_target=42&exclude_files.use=3&exclude_files=%2Fopt%2Fscratch%2F*&include_files.use=4&include_files=%2Fsrv%2Fdata%2F*&default_dirs.use=2&default_dirs=%2Fsrv%2Fapp%0A%2Fvar%2Fwww&update_freq_incr.use=2&update_freq_incr=14400&max_file_incr.use=1",
     )
     .await;
     assert_eq!(st, StatusCode::SEE_OTHER);
@@ -738,10 +765,14 @@ async fn client_inheritance_bitmasks_3_4_6_and_save_preserve_all_tiers() {
     {
         let db = srv.db.lock().unwrap();
         assert_eq!(db.rows[&(42, "exclude_files".into())].use_code, 3);
+        assert_eq!(db.rows[&(42, "include_files".into())].use_code, 4);
+        assert_eq!(db.rows[&(42, "default_dirs".into())].value, "/srv/app;/var/www");
+        assert_eq!(db.rows[&(42, "default_dirs".into())].use_code, C_USE_VALUE);
         assert_eq!(db.rows[&(42, "update_freq_incr".into())].value, "14400");
         assert_eq!(db.rows[&(42, "update_freq_incr".into())].use_code, C_USE_VALUE);
         // Group (-2) and Server (0) completely untouched!
         assert_eq!(db.rows[&(-2, "exclude_files".into())].value, "/tmp/*;/var/cache/*");
+        assert_eq!(db.rows[&(0, "default_dirs".into())].value, "/etc;/home");
         assert_eq!(db.rows[&(0, "update_freq_incr".into())].value, "18000");
         assert_eq!(db.rows[&(0, "use_incremental_symlinks".into())].value, "false");
     }

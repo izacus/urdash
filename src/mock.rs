@@ -513,6 +513,22 @@ impl MockStore {
                 ],
             },
             mk_server_setting(
+                "default_dirs",
+                "Directories to backup",
+                "File Backups",
+                "/etc\n/home",
+                "One directory per line (supports UrBackup flags like C:\\Users|Users/optional; serialized with ';').",
+                "list",
+            ),
+            mk_server_setting(
+                "include_files",
+                "Included files (wildcard patterns)",
+                "File Backups",
+                "",
+                "Optional whitelist — one pattern per line (leave empty to back up all files not excluded).",
+                "list",
+            ),
+            mk_server_setting(
                 "exclude_files",
                 "Excluded files (wildcard patterns)",
                 "File Backups",
@@ -577,10 +593,24 @@ impl MockStore {
             f.use_code = 1;
 
             match (group_name, f.key.as_str()) {
+                ("Windows", "default_dirs") => {
+                    f.value = "C:\\Users|Users/optional".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Windows".into();
+                    f.is_overridden = true;
+                    f.use_code = 2;
+                }
                 ("Windows", "exclude_files") => {
                     f.value = "*/node_modules/*\n*/target/*\n*.tmp\n*\\AppData\\Local\\Temp\\*\n*\\Cache\\*".into();
                     f.source = "group".into();
                     f.source_label = "Overridden on Windows".into();
+                    f.is_overridden = true;
+                    f.use_code = 2;
+                }
+                ("Linux servers", "default_dirs") => {
+                    f.value = "/etc\n/home\n/var/lib".into();
+                    f.source = "group".into();
+                    f.source_label = "Overridden on Linux servers".into();
                     f.is_overridden = true;
                     f.use_code = 2;
                 }
