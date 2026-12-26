@@ -1725,9 +1725,10 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             assert_eq!(last_save.1.get("default_dirs").map(|s| s.as_str()), Some("/etc;/home"));
         }
 
-        // 6. Server scope normalizes UrBackup bool "1" -> checked checkbox and renders image_file_format as <select>;
-        //    Group & Client scopes do NOT display server-only settings (no_images / image_file_format).
-        assert!(html.contains("id=\"set-no_images\"") && html.contains("checked"));
+        // 6. Server scope inverts UrBackup no_images="1" -> unchecked "Enable image backups" and renders image_file_format as <select>;
+        //    Group & Client scopes do NOT display server-only settings (no_images / no_file_backups / image_file_format).
+        assert!(html.contains("Enable image backups"));
+        assert!(html.contains("id=\"set-no_images\" name=\"no_images\" value=\"true\" type=\"checkbox\" aria-describedby=\"help-no_images\"  />"));
         assert!(html.contains("<select id=\"set-image_file_format\""));
         assert!(html.contains("<option value=\"vhdz\""));
         assert!(html.contains("<option value=\"vhd\""));

@@ -57,9 +57,12 @@
             <div id="help-{{ f.key }}" class="muted" style="font-size:12.5px;margin-top:3px">{{ f.help }}</div>
           </div>
           <div>
-            {% if f.kind == "list" %}
+            {% if f.kind == "dir_list" %}
+              <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" data-dir-list-source aria-describedby="help-{{ f.key }}">{{ f.value }}</textarea>
+              <div class="dir-editor" data-dir-editor-for="set-{{ f.key }}"></div>
+            {% else if f.kind == "list" %}
               <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}">{{ f.value }}</textarea>
-            {% else if f.kind == "bool" %}
+            {% else if f.kind == "bool" || f.kind == "bool_inverted" %}
               <input type="hidden" name="{{ f.key }}" value="false" />
               <span style="display:inline-flex;align-items:center;gap:8px">
                 <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} />
@@ -208,9 +211,12 @@
             </div>
             <div>
               <input type="hidden" name="{{ f.key }}.use" value="{{ f.use_code }}" data-use-input disabled />
-              {% if f.kind == "list" %}
+              {% if f.kind == "dir_list" %}
+                <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" data-dir-list-source aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
+                <div class="dir-editor" data-dir-editor-for="set-{{ f.key }}"></div>
+              {% else if f.kind == "list" %}
                 <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
-              {% else if f.kind == "bool" %}
+              {% else if f.kind == "bool" || f.kind == "bool_inverted" %}
                 <input type="hidden" name="{{ f.key }}" value="false" data-bool-fallback {% if !f.is_overridden %}disabled{% endif %} />
                 <span style="display:inline-flex;align-items:center;gap:8px">
                   <input id="set-{{ f.key }}" name="{{ f.key }}" value="true" type="checkbox" aria-describedby="help-{{ f.key }}" {% if f.value == "true" %}checked{% endif %} {% if !f.is_overridden %}disabled{% endif %} />

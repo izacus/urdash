@@ -789,7 +789,7 @@ fn json_scalar_to_string(v: &serde_json::Value) -> Option<String> {
 
 fn format_setting_value(raw: String, kind: &str) -> String {
     match kind {
-        "list" => api::v2_5::dto::split_semicolon_patterns(&raw).join("\n"),
+        "list" | "dir_list" => api::v2_5::dto::split_semicolon_patterns(&raw).join("\n"),
         "bool" => {
             if matches!(
                 raw.trim().to_ascii_lowercase().as_str(),
@@ -798,6 +798,19 @@ fn format_setting_value(raw: String, kind: &str) -> String {
                 "true".into()
             } else {
                 "false".into()
+            }
+        }
+        "bool_inverted" => {
+            // UrBackup stores `no_images` / `no_file_backups` as true=disabled, false=enabled.
+            // Invert so the UI renders positive "Enable ..." checkboxes.
+            let is_disabled = matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+            if is_disabled {
+                "false".into()
+            } else {
+                "true".into()
             }
         }
         _ => raw,
@@ -886,7 +899,7 @@ fn apply_live_settings(
                 let use_cli = (code & 4) != 0;
                 let active_bits = (use_val as u8) + (use_grp as u8) + (use_cli as u8);
 
-                if f.kind == "list" && active_bits > 1 {
+                if (f.kind == "list" || f.kind == "dir_list") && active_bits > 1 {
                     let mut sources: Vec<Option<String>> = Vec::new();
                     if use_grp {
                         sources.push(val_group.clone());
@@ -3023,6 +3036,18 @@ async fn settings_post(
                     return false;
                 }
                 true
+            })
+            .map(|(k, v)| {
+                // Invert positive UI toggles ("Enable ...") back to UrBackup's `no_*` wire polarity
+                if k == "no_images" || k == "no_file_backups" {
+                    let ui_enabled = matches!(
+                        v.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes" | "on"
+                    );
+                    (k, if ui_enabled { "false".into() } else { "true".into() })
+                } else {
+                    (k, v)
+                }
             })
             .collect(),
         SettingsScope::Group(_) | SettingsScope::Client(_) => form

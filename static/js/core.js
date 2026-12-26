@@ -280,6 +280,81 @@
     return { startProgress: true, isDownload };
   }
 
+  /**
+   * Parses UrBackup `default_dirs` multiline (or `;`-delimited) text into structured rows:
+   * `{ path, name, optional, extraFlags }`, preserving any extra UrBackup flags verbatim.
+   * Format per entry: `path`, `path|name`, or `path|name/flag1,flag2` (e.g. `C:\Users|Users/optional`).
+   */
+  function parseDefaultDirs(raw) {
+    const str = String(raw || "");
+    const lines = str.split(/[;\r\n\u0085\u2028\u2029]+/);
+    const out = [];
+    for (const line of lines) {
+      const trimmed = line.replace(/[\uFEFF\u200B-\u200D\u2060\u00AD]/g, "").trim();
+      if (!trimmed) continue;
+      const pipeIdx = trimmed.indexOf("|");
+      if (pipeIdx === -1) {
+        out.push({ path: trimmed, name: "", optional: false, extraFlags: [] });
+        continue;
+      }
+      const path = trimmed.slice(0, pipeIdx).trim();
+      if (!path) continue;
+      const rest = trimmed.slice(pipeIdx + 1);
+      const slashIdx = rest.indexOf("/");
+      let name = rest;
+      let optional = false;
+      const extraFlags = [];
+      if (slashIdx !== -1) {
+        name = rest.slice(0, slashIdx).trim();
+        const flagsPart = rest.slice(slashIdx + 1);
+        for (const f of flagsPart.split(",")) {
+          const flag = f.trim();
+          if (!flag) continue;
+          if (flag.toLowerCase() === "optional") {
+            optional = true;
+          } else {
+            extraFlags.push(flag);
+          }
+        }
+      } else {
+        name = rest.trim();
+      }
+      out.push({ path, name, optional, extraFlags });
+    }
+    return out;
+  }
+
+  /**
+   * Serializes structured `default_dirs` rows back to UrBackup's multiline format
+   * (`path`, `path|name`, or `path|name/optional,...`), preserving extraFlags losslessly.
+   */
+  function serializeDefaultDirs(entries) {
+    if (!Array.isArray(entries)) return "";
+    const lines = [];
+    for (const e of entries) {
+      if (!e || typeof e !== "object") continue;
+      const path = String(e.path || "").replace(/[;\r\n|]/g, "").trim();
+      if (!path) continue;
+      const name = String(e.name || "").replace(/[;\r\n|/]/g, "").trim();
+      const flags = [];
+      if (e.optional) flags.push("optional");
+      if (Array.isArray(e.extraFlags)) {
+        for (const f of e.extraFlags) {
+          const clean = String(f || "").replace(/[;\r\n,|/]/g, "").trim();
+          if (clean && clean.toLowerCase() !== "optional") flags.push(clean);
+        }
+      }
+      if (flags.length > 0) {
+        lines.push(`${path}|${name}/${flags.join(",")}`);
+      } else if (name) {
+        lines.push(`${path}|${name}`);
+      } else {
+        lines.push(path);
+      }
+    }
+    return lines.join("\n");
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -307,5 +382,7 @@
     getLoadingLabel,
     createSubmitGuard,
     shouldInterceptNavLink,
+    parseDefaultDirs,
+    serializeDefaultDirs,
   };
 });

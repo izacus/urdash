@@ -463,8 +463,11 @@
           } else {
             control.value = next.restoreValue;
           }
-        } else if (!next.disabled) {
+        } else if (!next.disabled && !control.hasAttribute("data-dir-list-source")) {
           control.focus();
+        }
+        if (control.hasAttribute("data-dir-list-source") && control.id) {
+          window.urdashRenderDirEditor && window.urdashRenderDirEditor(control.id);
         }
       }
       showToast(next.overridden ? `Unlocked override on ${scopeName}` : `Reset to ${inheritedLabel}`);
@@ -952,6 +955,129 @@
         fetchActivityDiff(url);
       }
     });
+    // Structured Path / Name / Optional editor for `default_dirs`
+    function renderDirEditor(sourceId) {
+      const textarea = document.getElementById(sourceId);
+      const host = document.querySelector(`[data-dir-editor-for="${sourceId}"]`);
+      if (!textarea || !host) return;
+      const disabled = textarea.disabled;
+      const entries = Core.parseDefaultDirs(textarea.value);
+      textarea.hidden = true;
+
+      const syncToTextarea = (rowsData) => {
+        textarea.value = Core.serializeDefaultDirs(rowsData);
+        markSettingRowDirty(textarea);
+      };
+
+      const draw = (rowsData) => {
+        host.textContent = "";
+        const head = document.createElement("div");
+        head.className = "dir-editor-head";
+        head.innerHTML = "<span>Name</span><span>Path</span><span>Optional</span><span></span>";
+        host.appendChild(head);
+
+        if (rowsData.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "muted";
+          empty.style.fontSize = "12.5px";
+          empty.style.padding = "6px 2px";
+          empty.textContent = "No directories configured.";
+          host.appendChild(empty);
+        }
+
+        rowsData.forEach((entry, idx) => {
+          const r = document.createElement("div");
+          r.className = "dir-editor-row";
+
+          const nameIn = document.createElement("input");
+          nameIn.type = "text";
+          nameIn.className = "input";
+          nameIn.placeholder = "Display name (optional)";
+          nameIn.value = entry.name;
+          nameIn.disabled = disabled;
+          nameIn.setAttribute("aria-label", "Backup directory name");
+          nameIn.addEventListener("input", () => {
+            entry.name = nameIn.value;
+            syncToTextarea(rowsData);
+          });
+
+          const pathIn = document.createElement("input");
+          pathIn.type = "text";
+          pathIn.className = "input mono";
+          pathIn.placeholder = "/etc or C:\\Users";
+          pathIn.value = entry.path;
+          pathIn.disabled = disabled;
+          pathIn.setAttribute("aria-label", "Backup directory path");
+          pathIn.addEventListener("input", () => {
+            entry.path = pathIn.value;
+            syncToTextarea(rowsData);
+          });
+
+          const optLabel = document.createElement("label");
+          optLabel.className = "dir-editor-opt";
+          const optCb = document.createElement("input");
+          optCb.type = "checkbox";
+          optCb.checked = Boolean(entry.optional);
+          optCb.disabled = disabled;
+          optCb.addEventListener("change", () => {
+            entry.optional = optCb.checked;
+            syncToTextarea(rowsData);
+          });
+          optLabel.appendChild(optCb);
+          const optTxt = document.createElement("span");
+          optTxt.textContent = "Optional";
+          optLabel.appendChild(optTxt);
+          if (entry.extraFlags && entry.extraFlags.length > 0) {
+            const flagBadge = document.createElement("span");
+            flagBadge.className = "badge badge-neutral";
+            flagBadge.title = "Additional UrBackup flags preserved on save";
+            flagBadge.textContent = entry.extraFlags.join(",");
+            optLabel.appendChild(flagBadge);
+          }
+
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "btn btn-sm btn-danger";
+          rmBtn.textContent = "×";
+          rmBtn.title = "Remove directory";
+          rmBtn.setAttribute("aria-label", `Remove directory ${entry.path || idx + 1}`);
+          rmBtn.disabled = disabled;
+          rmBtn.addEventListener("click", () => {
+            rowsData.splice(idx, 1);
+            syncToTextarea(rowsData);
+            draw(rowsData);
+          });
+
+          r.appendChild(nameIn);
+          r.appendChild(pathIn);
+          r.appendChild(optLabel);
+          r.appendChild(rmBtn);
+          host.appendChild(r);
+        });
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "btn btn-sm";
+        addBtn.style.marginTop = "6px";
+        addBtn.textContent = "+ Add directory";
+        addBtn.disabled = disabled;
+        addBtn.addEventListener("click", () => {
+          rowsData.push({ path: "", name: "", optional: false, extraFlags: [] });
+          draw(rowsData);
+          const pathInputs = host.querySelectorAll('.dir-editor-row input.mono');
+          if (pathInputs.length > 0) pathInputs[pathInputs.length - 1].focus();
+        });
+        host.appendChild(addBtn);
+      };
+
+      draw(entries);
+    }
+    window.urdashRenderDirEditor = renderDirEditor;
+
+    document.querySelectorAll("[data-dir-editor-for]").forEach((el) => {
+      renderDirEditor(el.getAttribute("data-dir-editor-for"));
+    });
+
     // Track dirty state on settings rows so only modified/toggled fields are submitted
     function markSettingRowDirty(el) {
       const row = el && el.closest ? el.closest(".setting-row") : null;
@@ -967,6 +1093,10 @@
     document.addEventListener("submit", (e) => {
       const form = e.target;
       if (!form || !form.matches || !form.matches("form[data-settings-dirty-form]")) return;
+      // Never submit the helper inputs inside .dir-editor (canonical value lives in textarea)
+      form.querySelectorAll(".dir-editor input, .dir-editor button").forEach((ctrl) => {
+        ctrl.disabled = true;
+      });
       form.querySelectorAll('.setting-row:not([data-dirty="true"])').forEach((row) => {
         row.querySelectorAll("input, textarea, select").forEach((ctrl) => {
           ctrl.disabled = true;

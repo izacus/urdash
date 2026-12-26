@@ -550,19 +550,26 @@ async fn server_save_preserves_all_unlisted_settings_and_handles_empty_exclusion
     assert!(html.contains("id=\"set-include_files\""));
     assert!(html.contains("/var/log/*"));
     assert!(html.contains("*.bak"));
-    assert!(html.contains("id=\"set-no_images\"") && html.contains("checked"));
-    assert!(html.contains("id=\"set-no_file_backups\""));
+    // UrBackup has no_images="1" (disabled) and no_file_backups="0" (enabled).
+    // Positive UI toggles invert polarity: Enable image backups is UNCHECKED, Enable file backups is CHECKED!
+    assert!(html.contains("Enable image backups"));
+    assert!(html.contains("Enable file backups"));
+    assert!(html.contains("id=\"set-no_images\" name=\"no_images\" value=\"true\" type=\"checkbox\" aria-describedby=\"help-no_images\"  />"));
+    assert!(html.contains("id=\"set-no_file_backups\" name=\"no_file_backups\" value=\"true\" type=\"checkbox\" aria-describedby=\"help-no_file_backups\" checked />"));
+    assert!(html.contains("data-dir-editor-for=\"set-default_dirs\""));
     assert!(html.contains("<option value=\"vhdz\" selected>"));
     assert!(!html.contains("24 hours"), "mock string must never leak");
     assert!(!html.contains("*/node_modules/*"), "mock exclude must never leak");
     assert!(!html.contains("VHDZ (compressed)"), "old invalid format label must never leak");
 
-    // 2. Save updated default_dirs, include_files, and exclude_files on Server Defaults
+    // 2. Save updated default_dirs, include_files, exclude_files, and positive Enable toggles on Server Defaults
+    //    UI no_images=false (unchecked = disabled) -> UrBackup no_images="true"
+    //    UI no_file_backups=true (checked = enabled) -> UrBackup no_file_backups="false"
     let (st, loc) = post_form(
         &app,
         &cookie,
         "/settings",
-        "_scope=server&_target=&backupfolder=%2Fvolume1%2Furbackup&global_soft_fs_quota=90%25&max_sim_backups=4&cleanup_window=1-7%2F3-5&no_images=true&image_file_format=vhdz&update_freq_incr=18000&max_file_incr=50&default_dirs=%2Fetc%0A%2Fhome%0A%2Fsrv%7Csrv%2Foptional&include_files=*.conf%0A*.md&exclude_files=%2Fvar%2Flog%2F*%0A%2Fusr%2Flocal%2Fvar%2Furbackup%2Fdata%2F*",
+        "_scope=server&_target=&backupfolder=%2Fvolume1%2Furbackup&global_soft_fs_quota=90%25&max_sim_backups=4&cleanup_window=1-7%2F3-5&no_images=false&no_file_backups=false&no_file_backups=true&image_file_format=vhdz&update_freq_incr=18000&max_file_incr=50&default_dirs=%2Fetc%0A%2Fhome%0A%2Fsrv%7Csrv%2Foptional&include_files=*.conf%0A*.md&exclude_files=%2Fvar%2Flog%2F*%0A%2Fusr%2Flocal%2Fvar%2Furbackup%2Fdata%2F*",
     )
     .await;
     assert_eq!(st, StatusCode::SEE_OTHER);
@@ -578,6 +585,7 @@ async fn server_save_preserves_all_unlisted_settings_and_handles_empty_exclusion
         assert_eq!(db.archival_rules[&0], vec!["monthly-keep-12"]);
         assert_eq!(db.rows[&(0, "update_freq_incr".into())].value, "18000");
         assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
+        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "false");
         assert_eq!(
             db.rows[&(0, "default_dirs".into())].value,
             "/etc;/home;/srv|srv/optional"
@@ -996,9 +1004,9 @@ async fn regression_client_zero_undefined_use_allowlist_and_html_roundtrip() {
         assert_eq!(db.rows[&(0, "backupfolder".into())].value, "/volume1/urbackup");
         assert_eq!(db.rows[&(0, "use_incremental_symlinks".into())].value, "false");
         assert_eq!(db.rows[&(0, "show_server_updates".into())].value, "false");
-        // Duplicate bool key (hidden false + checked true) resolves to "true"
-        assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
-        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "true");
+        // Positive UI checkbox checked (hidden false + checked true -> UI "true") inverts to UrBackup "false" (enabled)!
+        assert_eq!(db.rows[&(0, "no_images".into())].value, "false");
+        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "false");
     }
 
     let (st_cli_inj, _) = post_form(
@@ -1011,8 +1019,8 @@ async fn regression_client_zero_undefined_use_allowlist_and_html_roundtrip() {
     assert_eq!(st_cli_inj, StatusCode::SEE_OTHER);
     {
         let db = srv.db.lock().unwrap();
-        assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
-        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "true");
+        assert_eq!(db.rows[&(0, "no_images".into())].value, "false");
+        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "false");
         assert_eq!(db.rows[&(0, "backupfolder".into())].value, "/volume1/urbackup");
     }
 

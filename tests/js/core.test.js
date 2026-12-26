@@ -281,3 +281,37 @@ test("shouldInterceptNavLink distinguishes internal nav, downloads, and modified
     { startProgress: false, isDownload: false }
   );
 });
+
+test("parseDefaultDirs and serializeDefaultDirs preserve Name, Path, Optional, and extra UrBackup flags", () => {
+  const raw = [
+    "/etc",
+    "C:\\Users|Users/optional",
+    "/mnt/My Drive|My Drive/optional,follow_symlinks,keep",
+    "/var/lib|/optional",
+    "D:\\Data|Data",
+  ].join("\n");
+
+  const parsed = Core.parseDefaultDirs(raw);
+  assert.deepEqual(parsed, [
+    { path: "/etc", name: "", optional: false, extraFlags: [] },
+    { path: "C:\\Users", name: "Users", optional: true, extraFlags: [] },
+    { path: "/mnt/My Drive", name: "My Drive", optional: true, extraFlags: ["follow_symlinks", "keep"] },
+    { path: "/var/lib", name: "", optional: true, extraFlags: [] },
+    { path: "D:\\Data", name: "Data", optional: false, extraFlags: [] },
+  ]);
+
+  assert.equal(Core.serializeDefaultDirs(parsed), raw);
+
+  // Toggling optional off on row 2 preserves extraFlags losslessly
+  parsed[2].optional = false;
+  assert.equal(
+    Core.serializeDefaultDirs([parsed[2]]),
+    "/mnt/My Drive|My Drive/follow_symlinks,keep"
+  );
+
+  // Semicolon-separated input and empty rows normalize cleanly
+  assert.deepEqual(Core.parseDefaultDirs("/etc; ; /home|Home/optional;"), [
+    { path: "/etc", name: "", optional: false, extraFlags: [] },
+    { path: "/home", name: "Home", optional: true, extraFlags: [] },
+  ]);
+});

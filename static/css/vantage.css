@@ -785,6 +785,54 @@ table.data-table tbody tr.table-group-row:first-child td {
 .setting-row > * { min-width: 0; }
 .setting-row:last-child { border-bottom: none; }
 
+.dir-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dir-editor-head,
+.dir-editor-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.75fr) minmax(160px, 1.35fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.dir-editor-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+.dir-editor-row .input {
+  width: 100%;
+  min-width: 0;
+}
+
+.dir-editor-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .dir-editor-head { display: none; }
+  .dir-editor-row {
+    grid-template-columns: 1fr auto;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+  }
+}
+
 .code-block {
   font-family: var(--font-mono);
   font-size: 12px;
