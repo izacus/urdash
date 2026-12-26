@@ -2995,6 +2995,7 @@ async fn settings_post(
         "max_sim_backups",
         "cleanup_window",
         "no_images",
+        "no_file_backups",
         "image_file_format",
         "default_dirs",
         "include_files",

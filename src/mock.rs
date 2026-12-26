@@ -513,6 +513,14 @@ impl MockStore {
                 ],
             },
             mk_server_setting(
+                "no_file_backups",
+                "Disable file backups globally",
+                "File Backups",
+                "false",
+                "When enabled, file backups are skipped globally across all clients.",
+                "bool",
+            ),
+            mk_server_setting(
                 "default_dirs",
                 "Directories to backup",
                 "File Backups",
@@ -576,10 +584,13 @@ impl MockStore {
         let mut fields: Vec<SettingField> = self
             .server_settings
             .iter()
-            // Server-only storage, concurrency, and global image settings are not overridable per group/client in UrBackup 2.5.x
+            // Server-only storage, concurrency, and global disable/format settings are not overridable per group/client in UrBackup 2.5.x
             .filter(|f| {
                 f.category != "Server"
-                    && !matches!(f.key.as_str(), "no_images" | "image_file_format")
+                    && !matches!(
+                        f.key.as_str(),
+                        "no_images" | "no_file_backups" | "image_file_format"
+                    )
             })
             .cloned()
             .collect();

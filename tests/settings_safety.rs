@@ -37,6 +37,7 @@ const GLOBAL_SERVER_KEYS: &[&str] = &[
     "max_sim_backups",
     "cleanup_window",
     "no_images",
+    "no_file_backups",
     "use_incremental_symlinks",
     "show_server_updates",
     "server_url",
@@ -90,6 +91,7 @@ impl SettingsDbState {
             ("max_sim_backups", "4"),
             ("cleanup_window", "1-7/3-5"),
             ("no_images", "1"), // UrBackup numeric bool string!
+            ("no_file_backups", "0"),
             ("use_incremental_symlinks", "false"), // UNLISTED server setting
             ("show_server_updates", "false"),      // UNLISTED server setting
             ("server_url", "https://backup.example.com"), // UNLISTED server setting
@@ -549,6 +551,7 @@ async fn server_save_preserves_all_unlisted_settings_and_handles_empty_exclusion
     assert!(html.contains("/var/log/*"));
     assert!(html.contains("*.bak"));
     assert!(html.contains("id=\"set-no_images\"") && html.contains("checked"));
+    assert!(html.contains("id=\"set-no_file_backups\""));
     assert!(html.contains("<option value=\"vhdz\" selected>"));
     assert!(!html.contains("24 hours"), "mock string must never leak");
     assert!(!html.contains("*/node_modules/*"), "mock exclude must never leak");
@@ -742,6 +745,7 @@ async fn client_inheritance_bitmasks_3_4_6_and_save_preserve_all_tiers() {
     assert!(html.contains("name=\"update_freq_incr.use\" value=\"2\""));
     // Server-only settings must never appear on client scope
     assert!(!html.contains("id=\"set-no_images\""));
+    assert!(!html.contains("id=\"set-no_file_backups\""));
     assert!(!html.contains("id=\"set-image_file_format\""));
 
     // Client Detail (?tab=settings) also renders default_dirs and include_files with exact live values
@@ -983,7 +987,7 @@ async fn regression_client_zero_undefined_use_allowlist_and_html_roundtrip() {
         &app,
         &cookie,
         "/settings",
-        "_scope=server&_target=&backupfolder=&use_incremental_symlinks=true&show_server_updates=true&no_images=false&no_images=true",
+        "_scope=server&_target=&backupfolder=&use_incremental_symlinks=true&show_server_updates=true&no_images=false&no_images=true&no_file_backups=false&no_file_backups=true",
     )
     .await;
     assert_eq!(st_srv, StatusCode::SEE_OTHER);
@@ -994,19 +998,21 @@ async fn regression_client_zero_undefined_use_allowlist_and_html_roundtrip() {
         assert_eq!(db.rows[&(0, "show_server_updates".into())].value, "false");
         // Duplicate bool key (hidden false + checked true) resolves to "true"
         assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
+        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "true");
     }
 
     let (st_cli_inj, _) = post_form(
         &app,
         &cookie,
         "/settings",
-        "_scope=client&_target=42&no_images=false&backupfolder=%2Ftmp%2Fevil&use_incremental_symlinks=true",
+        "_scope=client&_target=42&no_images=false&no_file_backups=false&backupfolder=%2Ftmp%2Fevil&use_incremental_symlinks=true",
     )
     .await;
     assert_eq!(st_cli_inj, StatusCode::SEE_OTHER);
     {
         let db = srv.db.lock().unwrap();
         assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
+        assert_eq!(db.rows[&(0, "no_file_backups".into())].value, "true");
         assert_eq!(db.rows[&(0, "backupfolder".into())].value, "/volume1/urbackup");
     }
 
