@@ -822,15 +822,27 @@ fn clear_mock_setting_defaults(
 }
 
 fn merge_list_sources(parts: &[Option<String>]) -> String {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut merged: Vec<String> = Vec::new();
     for part in parts.iter().flatten() {
         for tok in api::v2_5::dto::split_semicolon_patterns(part) {
-            if !merged.contains(&tok) {
+            if seen.insert(tok.clone()) {
                 merged.push(tok);
             }
         }
     }
     merged.join("\n")
+}
+
+fn ensure_select_option(field: &mut SettingField) {
+    if field.kind == "select"
+        && !field.value.is_empty()
+        && !field.options.iter().any(|(v, _)| v == &field.value)
+    {
+        field
+            .options
+            .push((field.value.clone(), field.value.clone()));
+    }
 }
 
 fn apply_live_settings(
@@ -849,12 +861,16 @@ fn apply_live_settings(
         if let Some(obj) = v.as_object() {
             // UrBackup 2.5.x returns backup/client settings as nested objects:
             // { "value": "...", "use": bitmask, "value_group": "...", "value_client": "..." }
-            // Bitmask: 1 = c_use_value (scope override), 2 = c_use_group (inherited),
-            // 4 = c_use_value_client (client-configured). Combinations (3, 5, 6, 7) merge lists.
-            let use_code = obj.get("use").and_then(|u| {
+            // Bitmask (server_settings.h):
+            //   1 = c_use_group (inherited from parent)
+            //   2 = c_use_value (overridden on this scope)
+            //   4 = c_use_value_client (configured on client)
+            //   3/5/6/7 = merged list combinations; 0 or -1 = undefined (treat as inherited).
+            let raw_use = obj.get("use").and_then(|u| {
                 u.as_i64()
                     .or_else(|| u.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
             });
+            let valid_code = raw_use.filter(|c| (1..=7).contains(c));
             let val_own = obj.get("value").and_then(json_scalar_to_string);
             let val_group = obj.get("value_group").and_then(json_scalar_to_string);
             let val_client = obj.get("value_client").and_then(json_scalar_to_string);
@@ -863,14 +879,8 @@ fn apply_live_settings(
                 f.inherited_value = format_setting_value(vg, &f.kind);
             }
 
-            if let Some(code) = use_code {
-                if (1..=7).contains(&code) {
-                    f.use_code = code as u8;
-                }
-                // UrBackup server_settings.h bitmask:
-                // 1 = c_use_group (inherited from parent),
-                // 2 = c_use_value (overridden on this scope),
-                // 4 = c_use_value_client (configured on client).
+            if let Some(code) = valid_code {
+                f.use_code = code as u8;
                 let use_grp = (code & 1) != 0;
                 let use_val = (code & 2) != 0;
                 let use_cli = (code & 4) != 0;
@@ -890,13 +900,13 @@ fn apply_live_settings(
                     f.value = merge_list_sources(&sources);
                 } else {
                     let effective = if use_val {
-                        val_own.or(val_group)
+                        val_own
                     } else if use_cli {
                         val_client.or(val_group)
                     } else if use_grp {
-                        val_group.or(val_own)
+                        val_group
                     } else {
-                        val_own.or(val_group)
+                        val_group.or(val_own)
                     };
                     if let Some(raw) = effective {
                         f.value = format_setting_value(raw, &f.kind);
@@ -904,7 +914,9 @@ fn apply_live_settings(
                 }
 
                 if use_val && (use_grp || use_cli) {
-                    f.is_overridden = true;
+                    // Merged bitmask (3, 6, 7): keep disabled until explicitly overridden to avoid
+                    // baking parent/client entries into settings.value on an unrelated Save.
+                    f.is_overridden = false;
                     f.source = scope_kind.into();
                     f.source_label = format!("Merged on {scope_label}");
                 } else if use_val {
@@ -912,28 +924,41 @@ fn apply_live_settings(
                     f.source = scope_kind.into();
                     f.source_label = format!("Overridden on {scope_label}");
                 } else if use_cli {
-                    f.is_overridden = true;
+                    // Client-configured (4 or 5): keep disabled until explicitly overridden to use=2.
+                    f.is_overridden = false;
                     f.source = "client".into();
                     f.source_label = "Configured on client".into();
                 } else if use_grp {
                     f.is_overridden = false;
                     f.source_label = f.inherited_label.clone();
                 }
+            } else if raw_use.is_some() {
+                // use == 0 or -1 (c_use_undefined): treat cleanly as inherited, never as bitmask -1!
+                f.use_code = 1;
+                f.is_overridden = false;
+                f.source_label = f.inherited_label.clone();
+                let effective = val_group
+                    .filter(|s| !s.is_empty())
+                    .or(val_own);
+                if let Some(raw) = effective {
+                    f.value = format_setting_value(raw, &f.kind);
+                }
             } else if let Some(raw) = val_own.or(val_group) {
                 f.value = format_setting_value(raw, &f.kind);
             }
         } else if let Some(rendered) = json_scalar_to_string(v) {
             f.value = format_setting_value(rendered, &f.kind);
-            // Check UrBackup *_use flag if present (bit 2 or 4 = overridden on this scope)
+            // Check UrBackup *_use flag if present (only valid 1..=7 bitmasks!)
             let use_key = format!("{}_use", f.key);
             if let Some(use_val) = live_map.get(&use_key) {
-                let code = use_val
+                let valid = use_val
                     .as_i64()
-                    .or_else(|| use_val.as_str().and_then(|s| s.trim().parse::<i64>().ok()));
-                if let Some(c) = code.filter(|c| (1..=7).contains(c)) {
+                    .or_else(|| use_val.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                    .filter(|c| (1..=7).contains(c));
+                if let Some(c) = valid {
                     f.use_code = c as u8;
                 }
-                let overridden = matches!(code, Some(c) if (c & (2 | 4)) != 0)
+                let overridden = matches!(valid, Some(c) if (c & 2) != 0)
                     || matches!(use_val, serde_json::Value::Bool(true));
                 f.is_overridden = overridden;
                 if overridden {
@@ -942,6 +967,7 @@ fn apply_live_settings(
                 }
             }
         }
+        ensure_select_option(f);
     }
     fields
 }
@@ -1768,9 +1794,16 @@ async fn client_detail(
                 };
             clear_mock_setting_defaults(&mut client_fields, &inh_label, inh_src, 1);
             match api.get_settings(ses, &SettingsScope::Client(id)).await {
-                Ok(live_map) => {
+                Ok(live_map) if !live_map.is_empty() => {
                     client_fields =
                         apply_live_settings(client_fields, &live_map, &client.name, "client");
+                }
+                Ok(_) => {
+                    settings_load_error = true;
+                    crate::log_warn!(
+                        "settings",
+                        "Upstream returned empty client settings map (client_id={id}); disabling Save"
+                    );
                 }
                 Err(err) => {
                     settings_load_error = true;
@@ -2795,8 +2828,15 @@ async fn settings(
                     .get_settings(ses, &SettingsScope::Group(scope_target.clone()))
                     .await
                 {
-                    Ok(live_map) => {
+                    Ok(live_map) if !live_map.is_empty() => {
                         fields = apply_live_settings(fields, &live_map, &scope_name, "group");
+                    }
+                    Ok(_) => {
+                        settings_load_error = true;
+                        crate::log_warn!(
+                            "settings",
+                            "Upstream returned empty group settings map (group={scope_target}); disabling Save"
+                        );
                     }
                     Err(err) => {
                         settings_load_error = true;
@@ -2821,8 +2861,15 @@ async fn settings(
                     };
                 clear_mock_setting_defaults(&mut fields, &inh_label, inh_src, 1);
                 match api.get_settings(ses, &SettingsScope::Client(cid)).await {
-                    Ok(live_map) => {
+                    Ok(live_map) if !live_map.is_empty() => {
                         fields = apply_live_settings(fields, &live_map, &scope_name, "client");
+                    }
+                    Ok(_) => {
+                        settings_load_error = true;
+                        crate::log_warn!(
+                            "settings",
+                            "Upstream returned empty client settings map (client_id={cid}); disabling Save"
+                        );
                     }
                     Err(err) => {
                         settings_load_error = true;
@@ -2839,8 +2886,15 @@ async fn settings(
                     fields = apply_live_settings(fields, live_map, &scope_name, "server");
                 } else {
                     match api.get_settings(ses, &SettingsScope::Server).await {
-                        Ok(live_map) => {
+                        Ok(live_map) if !live_map.is_empty() => {
                             fields = apply_live_settings(fields, &live_map, &scope_name, "server");
+                        }
+                        Ok(_) => {
+                            settings_load_error = true;
+                            crate::log_warn!(
+                                "settings",
+                                "Upstream returned empty server settings map; disabling Save"
+                            );
                         }
                         Err(err) => {
                             settings_load_error = true;
@@ -2902,8 +2956,8 @@ async fn settings_post(
             SettingsScope::Group(g)
         }
         "client" => match target_str.trim().parse::<u64>() {
-            Ok(cid) => SettingsScope::Client(cid),
-            Err(_) => {
+            Ok(cid) if cid > 0 => SettingsScope::Client(cid),
+            _ => {
                 return (StatusCode::BAD_REQUEST, "Invalid client target").into_response();
             }
         },
@@ -2932,7 +2986,58 @@ async fn settings_post(
     };
 
     let secure = is_request_https(&headers, state.server_tls);
-    match api.save_settings(&session.ses, &scope, &form).await {
+
+    // Enforce strict per-scope allowlist so unknown, injected, or wrong-scope keys
+    // can never be forwarded to UrBackup's settings_db.settings.
+    const SERVER_ALLOWED_KEYS: &[&str] = &[
+        "backupfolder",
+        "global_soft_fs_quota",
+        "max_sim_backups",
+        "cleanup_window",
+        "no_images",
+        "image_file_format",
+        "default_dirs",
+        "include_files",
+        "exclude_files",
+        "update_freq_incr",
+        "max_file_incr",
+    ];
+    const SCOPED_ALLOWED_KEYS: &[&str] = &[
+        "default_dirs",
+        "include_files",
+        "exclude_files",
+        "update_freq_incr",
+        "max_file_incr",
+    ];
+
+    let filtered_form: HashMap<String, String> = match &scope {
+        SettingsScope::Server => form
+            .into_iter()
+            .filter(|(k, v)| {
+                if !SERVER_ALLOWED_KEYS.contains(&k.as_str()) {
+                    return false;
+                }
+                // Never allow an empty backupfolder to wipe UrBackup's backup storage root
+                if k == "backupfolder" && v.trim().is_empty() {
+                    return false;
+                }
+                true
+            })
+            .collect(),
+        SettingsScope::Group(_) | SettingsScope::Client(_) => form
+            .into_iter()
+            .filter(|(k, _)| {
+                let base = k.strip_suffix(".use").unwrap_or(k.as_str());
+                SCOPED_ALLOWED_KEYS.contains(&base)
+            })
+            .collect(),
+    };
+
+    if filtered_form.is_empty() {
+        return Redirect::to(&append_query_param(&return_base, "saved", "ok")).into_response();
+    }
+
+    match api.save_settings(&session.ses, &scope, &filtered_form).await {
         Ok(()) => {
             let mut res =
                 Redirect::to(&append_query_param(&return_base, "saved", "ok")).into_response();

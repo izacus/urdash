@@ -430,7 +430,7 @@
   </div>
 
 {% else %}
-  <form method="post" action="/settings" style="min-width:0">
+  <form method="post" action="/settings" data-settings-dirty-form style="min-width:0">
     <input type="hidden" name="_scope" value="client" />
     <input type="hidden" name="_target" value="{{ client.id }}" />
     <input type="hidden" name="_return" value="/clients/{{ client.id }}?tab=settings" />
@@ -440,7 +440,7 @@
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <span class="muted mono" style="font-size:12px">Server → {{ client.group }} → {{ client.name }}</span>
           <a href="/settings?scope=group&amp;target={{ client.encoded_group() }}" class="btn btn-sm">Edit {{ client.group }} Group</a>
-          <button type="button" class="btn btn-sm" data-confirm="Reset all overrides on {{ client.name }} back to inherited defaults?" data-reset-all-overrides="client-settings-list">Reset All</button>
+          <button type="button" class="btn btn-sm" data-confirm="Reset all overrides on {{ client.name }} back to inherited defaults?" data-reset-all-overrides="client-settings-list" {% if settings_load_error %}disabled{% endif %}>Reset All</button>
           <button type="submit" class="btn btn-sm btn-primary" {% if settings_load_error %}disabled title="Settings failed to load from UrBackup server"{% endif %}>Save Overrides</button>
         </div>
       </div>
@@ -476,7 +476,7 @@
             </div>
           </div>
           <div>
-            <input type="hidden" name="{{ f.key }}.use" value="{{ f.use_code }}" data-use-input />
+            <input type="hidden" name="{{ f.key }}.use" value="{{ f.use_code }}" data-use-input disabled />
             {% if f.kind == "list" %}
               <textarea id="cset-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="chelp-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
             {% else if f.kind == "bool" %}

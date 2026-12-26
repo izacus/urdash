@@ -166,7 +166,7 @@ pub struct SettingField {
     pub source: String, // "server", "group", "client"
     pub source_label: String,
     pub is_overridden: bool,
-    pub use_code: u8, // UrBackup bitmask: 1=override, 2=inherited, 4=client, 3/5/6/7=merged
+    pub use_code: u8, // UrBackup server_settings.h bitmask: 1=c_use_group (inherited), 2=c_use_value (override), 4=c_use_value_client, 3/5/6/7=merged
     pub help: String,
     pub kind: String, // "text", "bool", "list", "schedule", "select"
     pub options: Vec<(String, String)>, // (value, label) pairs when kind == "select"

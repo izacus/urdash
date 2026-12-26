@@ -468,9 +468,17 @@ pub fn is_semicolon_list_setting(key: &str) -> bool {
     )
 }
 
+fn is_invisible_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{FEFF}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{00AD}'
+    )
+}
+
 fn clean_pattern_token(raw: &str) -> String {
-    raw.chars()
-        .filter(|&c| c != '\u{FEFF}' && !c.is_control())
+    raw.trim()
+        .chars()
+        .filter(|&c| !is_invisible_format_char(c) && !c.is_control())
         .collect::<String>()
         .trim()
         .to_string()
@@ -479,11 +487,12 @@ fn clean_pattern_token(raw: &str) -> String {
 /// Splits a semicolon- or newline-delimited UrBackup pattern list into clean tokens.
 ///
 /// UrBackup's C++ `Tokenize(str, tokens, ";")` splits strictly on `;` with no backslash
-/// escape and without trimming whitespace, so we split on `;`, `\n`, and `\r`, strip ASCII
-/// control characters (including NUL) and UTF-8 BOM, trim each entry, and drop empties.
-/// Guaranteed idempotent with `join_semicolon_patterns`.
+/// escape and without trimming whitespace, so we split on `;`, `\n`, `\r`, `\t`, C1 Next Line
+/// (`\u{0085}`), and Unicode line/paragraph separators (`\u{2028}`, `\u{2029}`), strip ASCII
+/// control characters (including NUL) and invisible zero-width/BOM characters, trim each entry,
+/// and drop empties. Guaranteed idempotent with `join_semicolon_patterns`.
 pub fn split_semicolon_patterns(raw: &str) -> Vec<String> {
-    raw.split([';', '\n', '\r'])
+    raw.split([';', '\n', '\r', '\t', '\u{0085}', '\u{2028}', '\u{2029}'])
         .map(clean_pattern_token)
         .filter(|s| !s.is_empty())
         .collect()

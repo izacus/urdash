@@ -681,6 +681,11 @@ impl UrBackupApi for UrBackupV25Client {
                 req.insert("t_clientid".into(), json!(-gid));
             }
             SettingsScope::Client(cid) => {
+                if *cid == 0 {
+                    return Err(ApiError::ServerError(
+                        "Invalid client ID 0 (Server Defaults must use Server scope)".into(),
+                    ));
+                }
                 req.insert("sa".into(), json!("clientsettings"));
                 req.insert("t_clientid".into(), json!(cid));
             }
@@ -726,6 +731,11 @@ impl UrBackupApi for UrBackupV25Client {
                 req.insert("t_clientid".into(), json!(-gid));
             }
             SettingsScope::Client(cid) => {
+                if *cid == 0 {
+                    return Err(ApiError::ServerError(
+                        "Invalid client ID 0 (Server Defaults must use Server scope)".into(),
+                    ));
+                }
                 req.insert("sa".into(), json!("clientsettings_save"));
                 req.insert("t_clientid".into(), json!(cid));
             }
@@ -755,13 +765,15 @@ impl UrBackupApi for UrBackupV25Client {
                 join_semicolon_patterns(v)
             } else {
                 v.chars()
-                    .filter(|&c| c != '\u{FEFF}' && !c.is_control())
-                    .collect()
+                    .filter(|&c| !matches!(c, '\u{FEFF}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{00AD}') && !c.is_control())
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
             };
             req.insert(k.clone(), Value::String(normalized));
         }
         // UrBackup's updateClientSettings only reads `<key>.use` inside `if (POST.find(key) != end())`.
-        // When a field is reset (disabled in HTML), ensure `<key>` is present alongside `<key>.use=2`.
+        // When a field is reset (disabled in HTML), ensure `<key>` is present alongside `<key>.use=1` (c_use_group).
         for base_key in reset_keys {
             req.entry(base_key).or_insert_with(|| Value::String(String::new()));
         }

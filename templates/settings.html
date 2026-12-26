@@ -11,7 +11,7 @@
   <div class="page-actions">
     <input type="search" class="input" placeholder="Search settings…" data-filter-settings="settings-list" aria-label="Search settings" style="min-width:200px" />
     {% if is_scoped %}
-      <button type="button" class="btn" data-confirm="Reset all overrides on {{ scope_name }} back to inherited defaults?" data-reset-all-overrides="settings-list">Reset All</button>
+      <button type="button" class="btn" data-confirm="Reset all overrides on {{ scope_name }} back to inherited defaults?" data-reset-all-overrides="settings-list" {% if settings_load_error %}disabled{% endif %}>Reset All</button>
     {% endif %}
     <button type="submit" form="settings-form" class="btn btn-primary" {% if settings_load_error %}disabled title="Settings failed to load from UrBackup server"{% endif %}>Save {{ scope_title }}</button>
   </div>
@@ -37,7 +37,7 @@
 </nav>
 
 {% if active_scope == "server" %}
-  <form id="settings-form" method="post" action="/settings" style="min-width:0">
+  <form id="settings-form" method="post" action="/settings" data-settings-dirty-form style="min-width:0">
     <input type="hidden" name="_scope" value="server" />
     <input type="hidden" name="_target" value="" />
     <div id="settings-list" class="card">
@@ -165,7 +165,7 @@
     </div>
     {% endif %}
 
-    <form id="settings-form" method="post" action="/settings" style="min-width:0">
+    <form id="settings-form" method="post" action="/settings" data-settings-dirty-form style="min-width:0">
       <input type="hidden" name="_scope" value="{{ active_scope }}" />
       <input type="hidden" name="_target" value="{{ scope_target }}" />
       <div id="settings-list" class="card">
@@ -207,7 +207,7 @@
               </div>
             </div>
             <div>
-              <input type="hidden" name="{{ f.key }}.use" value="{{ f.use_code }}" data-use-input />
+              <input type="hidden" name="{{ f.key }}.use" value="{{ f.use_code }}" data-use-input disabled />
               {% if f.kind == "list" %}
                 <textarea id="set-{{ f.key }}" name="{{ f.key }}" class="textarea" aria-describedby="help-{{ f.key }}" {% if !f.is_overridden %}disabled{% endif %}>{{ f.value }}</textarea>
               {% else if f.kind == "bool" %}

@@ -432,6 +432,7 @@
       const next = Core.computeOverrideToggle(cur, scopeName, inheritedLabel, inheritedValue);
 
       row.setAttribute("data-overridden", String(next.overridden));
+      row.setAttribute("data-dirty", "true");
       overrideBtn.textContent = next.buttonText;
       overrideBtn.setAttribute("aria-pressed", String(next.overridden));
 
@@ -444,6 +445,7 @@
       const useInput = row.querySelector("[data-use-input]");
       if (useInput) {
         // UrBackup server_settings.h: 2 = c_use_value (override), 1 = c_use_group (inherited/reset)
+        useInput.disabled = false;
         useInput.value = next.overridden ? "2" : "1";
       }
 
@@ -950,5 +952,26 @@
         fetchActivityDiff(url);
       }
     });
+    // Track dirty state on settings rows so only modified/toggled fields are submitted
+    function markSettingRowDirty(el) {
+      const row = el && el.closest ? el.closest(".setting-row") : null;
+      if (!row) return;
+      row.setAttribute("data-dirty", "true");
+      const useInput = row.querySelector("[data-use-input]");
+      if (useInput) {
+        useInput.disabled = false;
+      }
+    }
+    document.addEventListener("input", (e) => markSettingRowDirty(e.target));
+    document.addEventListener("change", (e) => markSettingRowDirty(e.target));
+    document.addEventListener("submit", (e) => {
+      const form = e.target;
+      if (!form || !form.matches || !form.matches("form[data-settings-dirty-form]")) return;
+      form.querySelectorAll('.setting-row:not([data-dirty="true"])').forEach((row) => {
+        row.querySelectorAll("input, textarea, select").forEach((ctrl) => {
+          ctrl.disabled = true;
+        });
+      });
+    }, true);
   });
 })();

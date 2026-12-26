@@ -860,4 +860,199 @@ async fn api_client_hard_invariants_reject_zero_targets_reserved_keys_and_soft_e
         api.save_settings("ses_ok", &SettingsScope::Client(42), &updates).await,
         Err(ApiError::ServerError(_))
     ));
+
+    // 4. Client(0) is hard-rejected on both get_settings and save_settings (never targets Server Defaults!)
+    srv.reject_settings_save.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        api.get_settings("ses_ok", &SettingsScope::Client(0)).await,
+        Err(ApiError::ServerError(_))
+    ));
+    assert!(matches!(
+        api.save_settings("ses_ok", &SettingsScope::Client(0), &updates).await,
+        Err(ApiError::ServerError(_))
+    ));
+}
+
+#[test]
+fn deterministic_fuzz_semicolon_pattern_parser_invariants() {
+    use urdash::api::v2_5::dto::{join_semicolon_patterns, split_semicolon_patterns};
+
+    // 1. Adversarial real-world corpus: default_dirs flags, UNC, trailing \, Unicode, invisible chars, C1/Unicode line breaks
+    let corpus: &[(&str, &str)] = &[
+        (
+            "C:\\Users|Users/optional,follow_symlinks,share_hashes,keep,require_snapshot\r\n/mnt/My Drive|My Drive/optional",
+            "C:\\Users|Users/optional,follow_symlinks,share_hashes,keep,require_snapshot;/mnt/My Drive|My Drive/optional",
+        ),
+        ("C:\\\nD:\\Data\\\n\\\\server\\share\\dir|share", "C:\\;D:\\Data\\;\\\\server\\share\\dir|share"),
+        (
+            "/data/C++ #1 & Co = 100% \"quoted\" 'single' (v1) [a-z] {a,b}",
+            "/data/C++ #1 & Co = 100% \"quoted\" 'single' (v1) [a-z] {a,b}",
+        ),
+        ("/mnt/študija/cafe\u{0301}/📁_日本語/*", "/mnt/študija/cafe\u{0301}/📁_日本語/*"),
+        // C1 Next Line, Unicode LS/PS, and tab-separated paste MUST split, never glue!
+        ("/etc\u{0085}/home\u{2028}/var\u{2029}/opt\t/srv", "/etc;/home;/var;/opt;/srv"),
+        // Zero-width / invisible format chars & BOM stripped cleanly, phantom empty lines dropped
+        ("\u{FEFF}\u{200B}/etc\u{200B}\n\u{200B}\u{200C}\u{200D}\u{2060}\u{00AD}\n/home\u{00AD}", "/etc;/home"),
+        // Control chars & NUL stripped
+        ("\x00\x01\x07/etc\0\x1b\n*.tmp\x7f", "/etc;*.tmp"),
+        // Delimiter-only / empty
+        ("  ; \r\n\t \u{200B} ;;; \u{2028} ", ""),
+    ];
+    for &(input, expected) in corpus {
+        assert_eq!(join_semicolon_patterns(input), expected, "corpus failed for {input:?}");
+    }
+
+    // 2. Large 1,000-entry list (~35 KB) round-trips without truncation
+    let big: String = (0..1000)
+        .map(|i| format!("/var/lib/service-{i:04}/data|svc_{i:04}/optional"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let big_joined = join_semicolon_patterns(&big);
+    assert_eq!(split_semicolon_patterns(&big_joined).len(), 1000);
+    assert_eq!(join_semicolon_patterns(&big_joined), big_joined);
+
+    // 3. Deterministic PRNG fuzzing (500 cases) over hostile alphabet
+    let alphabet: &[char] = &[
+        'a', 'Z', '0', '/', '\\', '|', '*', '?', ' ', '.', '-', '_', ':', '+', '%', '&', '=',
+        '#', '"', '\'', '<', '>', ';', '\n', '\r', '\t', '\0', '\x07', '\x1b', '\u{0085}',
+        '\u{2028}', '\u{2029}', '\u{FEFF}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}',
+        '\u{00AD}', 'š', '日', '📁', '\u{0301}',
+    ];
+    let mut seed: u64 = 0x5EED_CAFE_BABE_1234;
+    let mut next_u64 = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    for _ in 0..500 {
+        let len = (next_u64() % 180) as usize;
+        let mut s = String::with_capacity(len * 2);
+        for _ in 0..len {
+            let idx = (next_u64() as usize) % alphabet.len();
+            s.push(alphabet[idx]);
+        }
+
+        let joined = join_semicolon_patterns(&s);
+        let tokens = split_semicolon_patterns(&s);
+
+        // Strict idempotency & round-trip invariants
+        assert_eq!(join_semicolon_patterns(&joined), joined);
+        assert_eq!(split_semicolon_patterns(&joined), tokens);
+        assert_eq!(join_semicolon_patterns(&tokens.join("\n")), joined);
+
+        // Output hygiene invariants
+        assert!(!joined.starts_with(';'));
+        assert!(!joined.ends_with(';'));
+        assert!(!joined.contains(";;"));
+        assert!(!joined.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\u{FEFF}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{00AD}'
+                )
+        }));
+    }
+}
+
+#[tokio::test]
+async fn regression_client_zero_undefined_use_allowlist_and_html_roundtrip() {
+    let srv = FaithfulUrBackup::spawn().await;
+    let api = create_client(&srv.base_url, ServerApiVersion::V2_5);
+    let app = build_app(Arc::new(AppState::configure(Some(api), 1800, false)));
+    let cookie = login_cookie(&app).await;
+
+    // 1. _scope=client&_target=0 MUST return 400 Bad Request and never touch Server Defaults (clientid=0)
+    let (st0, _) = post_form(
+        &app,
+        &cookie,
+        "/settings",
+        "_scope=client&_target=0&exclude_files=%2Fevil%2F*",
+    )
+    .await;
+    assert_eq!(st0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        srv.db.lock().unwrap().rows[&(0, "exclude_files".into())].value,
+        "/var/log/*;*.bak"
+    );
+
+    // 2. Per-scope allowlist blocks unlisted/injected server keys and empty backupfolder,
+    //    and blocks server-only keys on Group/Client scopes
+    let (st_srv, _) = post_form(
+        &app,
+        &cookie,
+        "/settings",
+        "_scope=server&_target=&backupfolder=&use_incremental_symlinks=true&show_server_updates=true&no_images=false&no_images=true",
+    )
+    .await;
+    assert_eq!(st_srv, StatusCode::SEE_OTHER);
+    {
+        let db = srv.db.lock().unwrap();
+        assert_eq!(db.rows[&(0, "backupfolder".into())].value, "/volume1/urbackup");
+        assert_eq!(db.rows[&(0, "use_incremental_symlinks".into())].value, "false");
+        assert_eq!(db.rows[&(0, "show_server_updates".into())].value, "false");
+        // Duplicate bool key (hidden false + checked true) resolves to "true"
+        assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
+    }
+
+    let (st_cli_inj, _) = post_form(
+        &app,
+        &cookie,
+        "/settings",
+        "_scope=client&_target=42&no_images=false&backupfolder=%2Ftmp%2Fevil&use_incremental_symlinks=true",
+    )
+    .await;
+    assert_eq!(st_cli_inj, StatusCode::SEE_OTHER);
+    {
+        let db = srv.db.lock().unwrap();
+        assert_eq!(db.rows[&(0, "no_images".into())].value, "true");
+        assert_eq!(db.rows[&(0, "backupfolder".into())].value, "/volume1/urbackup");
+    }
+
+    // 3. use = -1 (c_use_undefined) and use = 0 on Group/Client MUST NOT sign-extend into use=7!
+    srv.db.lock().unwrap().rows.insert(
+        (-1, "exclude_files".into()),
+        DbRow {
+            value: String::new(),
+            value_client: String::new(),
+            use_code: -1,
+        },
+    );
+    let html_undef = get_html(&app, &cookie, "/settings?scope=group&target=Windows").await;
+    assert!(html_undef.contains("/var/log/*\n*.bak"));
+    assert!(html_undef.contains("Inherited from Server"));
+    assert!(!html_undef.contains("Merged on Windows"));
+
+    // 4. Merged (use=3) and client-configured (use=4) fields render disabled (protecting against
+    //    baking parent patterns into value on unrelated Save) and [data-use-input] starts disabled!
+    let html_cli = get_html(&app, &cookie, "/settings?scope=client&target=42").await;
+    assert!(html_cli.contains("name=\"exclude_files.use\" value=\"3\" data-use-input disabled"));
+    assert!(html_cli.contains("id=\"set-exclude_files\" name=\"exclude_files\" class=\"textarea\" aria-describedby=\"help-exclude_files\" disabled>"));
+    assert!(html_cli.contains("name=\"include_files.use\" value=\"4\" data-use-input disabled"));
+    assert!(html_cli.contains("id=\"set-include_files\" name=\"include_files\" class=\"textarea\" aria-describedby=\"help-include_files\" disabled>"));
+
+    // 5. HTML/RCDATA breakout & URL +/%20 round-trip safety
+    let (st_xss, _) = post_form(
+        &app,
+        &cookie,
+        "/settings",
+        "_scope=server&_target=&default_dirs=C%3A%5CProgram+Files%5CC%2B%2B%20App%7CC%2B%2B%20App%2Foptional&exclude_files=*%3C%2Ftextarea%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E*",
+    )
+    .await;
+    assert_eq!(st_xss, StatusCode::SEE_OTHER);
+    {
+        let db = srv.db.lock().unwrap();
+        assert_eq!(
+            db.rows[&(0, "default_dirs".into())].value,
+            "C:\\Program Files\\C++ App|C++ App/optional"
+        );
+        assert_eq!(
+            db.rows[&(0, "exclude_files".into())].value,
+            "*</textarea><script>alert(1)</script>*"
+        );
+    }
+    let html_xss = get_html(&app, &cookie, "/settings").await;
+    assert!(!html_xss.contains("<script>alert(1)</script>"));
+    assert!(html_xss.contains("&lt;/textarea&gt;&lt;script&gt;alert(1)&lt;/script&gt;"));
 }
