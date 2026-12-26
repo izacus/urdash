@@ -97,13 +97,14 @@ All environment variables are prefixed with `URDASH_` and have equivalent CLI fl
 - **Interactive Overrides**: Inherited fields start locked (`disabled`) with their source badge (`Inherited from Server` / `Inherited from <Group>`). Clicking **Override** unlocks the field; clicking **Reset** restores the inherited value and locks it again.
 - **Live Save & Non-Destructive Integrity (Non-Negotiable)**:
   - Real `POST /settings` form writes to UrBackup via `UrBackupApi::save_settings` in live mode and remains stateless in mock mode.
-  - **Destructive setting loss, clobbering, or misrouted writes are strictly unacceptable**:
-    - Never leak mock defaults into live mode; if live settings fail to load from UrBackup, fail closed (show an error alert and disable **Save**).
-    - Never modify unlisted server-side settings or archival rules when saving displayed fields.
-    - Group reads/writes MUST resolve a positive group ID and target negative `t_clientid = -groupid`, and group deletion (`sa=groupremove`) MUST pass numeric `id = groupid` — never `0` (Server Defaults). Reject `"Default"` or unknown group names before issuing any write/delete RPC.
-    - Preserve UrBackup's exact `use` bitmask (`1` = `c_use_group` inherited, `2` = `c_use_value` overridden, `4` = `c_use_value_client`, `3/5/6/7` = merged) on both read and write; never silently overwrite untouched bitmasks or invert `1`/`2`.
-    - Only display settings valid for the active scope (e.g., `no_images` and `image_file_format` are Server-only; `image_file_format` uses a `<select>` dropdown with UrBackup's exact format codes).
-    - Every settings read, write, clear, override, reset, and group-delete path MUST be exhaustively tested against an UrBackup-2.5.x-faithful `settings_db.settings` simulator (`tests/settings_safety.rs`) before shipping any change.
+  - **NEVER write any setting value that has not been explicitly changed in the UI, and be as conservative as possible when modifying any setting**:
+    - **Dirty-only submission**: Untouched setting rows and their hidden `.use` inputs MUST NOT be submitted on Save (only fields the user actively edited or explicitly toggled via Override/Reset may be sent).
+    - **Fail closed**: Never leak mock defaults into live mode; if live settings fail to load or return an empty map, show an error alert and disable **Save** and **Reset All**.
+    - **Strict per-scope allowlist & validation**: Only forward keys explicitly allowed for the active scope (`Server` vs `Group`/`Client`); reject empty `backupfolder`, reject `Client(0)`, and never modify unlisted server-side settings or archival rules.
+    - **Safe group targeting**: Group reads/writes MUST resolve a positive group ID (`t_clientid = -groupid`) and group deletion (`sa=groupremove`) MUST pass numeric `id = groupid` — never `0` (Server Defaults). Reject `"Default"` or unknown group names before issuing any write/delete RPC.
+    - **Conservative bitmask & option handling**: Preserve UrBackup's exact `use` bitmask (`1` = `c_use_group` inherited, `2` = `c_use_value` overridden, `4` = `c_use_value_client`, `3/5/6/7` = merged); validate `1..=7` before bitmasking (`0`/`-1` treated as inherited); keep merged (`3/6/7`) and client-configured (`4/5`) fields disabled until explicitly overridden; preserve unknown `<select>` values rather than coercing them.
+    - **Scope-accurate fields**: Only display settings valid for the active scope (e.g., `no_images` and `image_file_format` are Server-only; `image_file_format` uses a `<select>` dropdown with UrBackup's exact format codes; `default_dirs`, `include_files`, and `exclude_files` are available across Server, Group, and Client scopes).
+    - **Mandatory safety & fuzz testing**: Every settings read, write, clear, override, reset, group-delete, and pattern-parsing path MUST be exhaustively tested with deterministic fuzzing and an UrBackup-2.5.x-faithful `settings_db.settings` simulator (`tests/settings_safety.rs`) before shipping any change.
 
 ---
 
