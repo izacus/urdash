@@ -113,6 +113,7 @@ impl FakeUrBackup {
                                 "progress": [{
                                     "id": 88, "clientid": 1, "name": "LiveLaptop", "action": 1,
                                     "pcdone": pc, "done_bytes": 500000000, "total_bytes": 1200000000,
+                                    "speed_bpms": 25000.0, "queue": 17,
                                     "eta_ms": 180000, "details": "Users"
                                 }],
                                 "lastacts": []

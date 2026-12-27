@@ -47,6 +47,18 @@ where
     Ok(de_optional_i64(deserializer)?.unwrap_or(0))
 }
 
+fn de_flexible_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = Option::<Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+        _ => 0.0,
+    })
+}
+
 pub fn parse_rpc_response<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, ApiError> {
     let val: Value = serde_json::from_str(body).map_err(|e| ApiError::InvalidJson(e.to_string()))?;
 
@@ -197,6 +209,10 @@ pub struct RawActiveProgress {
     pub total_bytes: i64,
     #[serde(default, deserialize_with = "de_optional_i64")]
     pub eta_ms: Option<i64>,
+    #[serde(default, deserialize_with = "de_flexible_f64")]
+    pub speed_bpms: f64,
+    #[serde(default, deserialize_with = "de_flexible_i64")]
+    pub queue: i64,
     #[serde(default)]
     pub details: String,
 }
@@ -509,6 +525,22 @@ pub fn build_rpc_url(base_url: &str, action: &str) -> String {
     format!("{trimmed}/x?a={action}")
 }
 
+pub fn format_speed_bpms(speed_bpms: f64) -> String {
+    if !speed_bpms.is_finite() || speed_bpms <= 0.0 {
+        return "—".into();
+    }
+    let bits_per_sec = speed_bpms * 8_000.0;
+    if bits_per_sec >= 1_000_000_000.0 {
+        format!("{:.2} Gbit/s", bits_per_sec / 1_000_000_000.0)
+    } else if bits_per_sec >= 1_000_000.0 {
+        format!("{:.1} Mbit/s", bits_per_sec / 1_000_000.0)
+    } else if bits_per_sec >= 1_000.0 {
+        format!("{:.0} Kbit/s", bits_per_sec / 1_000.0)
+    } else {
+        format!("{:.0} bit/s", bits_per_sec)
+    }
+}
+
 pub fn format_bytes(bytes: i64) -> String {
     let neg = bytes < 0;
     let abs = bytes.unsigned_abs() as f64;
@@ -592,9 +624,16 @@ mod tests {
     #[test]
     fn parses_progress_backups_logs_usage_and_patterns() {
         let p: ProgressResponse = parse_rpc_response(
-            r#"{"progress":[{"id":58,"clientid":1,"name":"laptop-01","action":1,"pcdone":11,"done_bytes":100,"total_bytes":1000}],"lastacts":[{"id":42,"clientid":2,"name":"workstation-02","action":7,"size_bytes":-57032000}]}"#,
+            r#"{"progress":[{"id":58,"clientid":1,"name":"laptop-01","action":1,"pcdone":11,"done_bytes":100,"total_bytes":1000,"speed_bpms":25000,"queue":42}],"lastacts":[{"id":42,"clientid":2,"name":"workstation-02","action":7,"size_bytes":-57032000}]}"#,
         )
         .unwrap();
+        assert_eq!(p.progress[0].speed_bpms, 25000.0);
+        assert_eq!(p.progress[0].queue, 42);
+        assert_eq!(format_speed_bpms(25000.0), "200.0 Mbit/s");
+        assert_eq!(format_speed_bpms(150_000.0), "1.20 Gbit/s");
+        assert_eq!(format_speed_bpms(62.5), "500 Kbit/s");
+        assert_eq!(format_speed_bpms(0.0), "—");
+        assert_eq!(format_speed_bpms(-5.0), "—");
         assert_eq!(p.lastacts[0].size_bytes, -57032000);
         assert_eq!(format_bytes(-57032000), "-54.39 MB");
 

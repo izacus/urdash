@@ -399,7 +399,14 @@ impl UrBackupApi for UrBackupV25Client {
                     j.pcdone.clamp(0, 100) as u8
                 };
                 let eta = match j.eta_ms {
-                    Some(ms) if ms > 0 => format!("{} min", (ms / 60_000).max(1)),
+                    Some(ms) if ms > 0 => {
+                        let mins = (ms / 60_000).max(1);
+                        if mins >= 60 {
+                            format!("{}h {}m", mins / 60, mins % 60)
+                        } else {
+                            format!("{mins} min")
+                        }
+                    }
                     _ => "—".into(),
                 };
                 ActiveJob {
@@ -413,8 +420,8 @@ impl UrBackupApi for UrBackupV25Client {
                     done_human: format_bytes(j.done_bytes),
                     total_human: format_bytes(j.total_bytes),
                     eta,
-                    speed: "—".into(),
-                    queue_files: 0,
+                    speed: format_speed_bpms(j.speed_bpms),
+                    queue_files: j.queue.clamp(0, u32::MAX as i64) as u32,
                 }
             })
             .collect();
