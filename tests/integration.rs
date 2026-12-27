@@ -2103,13 +2103,32 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             }
         };
 
-        // 1. Dashboard surfaces real status_check health alerts, dynamic period label (2d), and no duplicate fleet footer
+        // 1. Dashboard surfaces combined status_check health alert with dismiss controls, dynamic period label (2d), and no duplicate fleet footer
         let (st, dash) = authed_get("/").await;
         assert_eq!(st, StatusCode::OK);
         assert!(dash.contains("UrBackup Server Health Alert"));
-        assert!(dash.contains("Backup volume nearly full"));
+        assert!(dash.contains("Backup storage directory check failed: Backup volume nearly full"));
+        assert!(dash.contains("data-dismiss-health-alert="));
+        assert!(dash.contains("data-restore-health-alerts"));
         assert!(dash.contains("Storage Trend (2d)"));
         assert!(!dash.contains("Storage Trend (14d)"));
+
+        // Verify format_health_alerts combines dir_error + max_path_str + system_err into one concise alert
+        let combined = urdash::web::format_health_alerts(&urdash::api::ServerHealth {
+            dir_error: true,
+            max_path_str: "(max 255 bytes)".into(),
+            system_err: "File name too long (code: 36)".into(),
+        });
+        assert_eq!(
+            combined,
+            vec!["Backup storage directory check failed (max 255 bytes): File name too long (code: 36)"]
+        );
+        assert!(urdash::web::format_health_alerts(&urdash::api::ServerHealth {
+            dir_error: false,
+            max_path_str: String::new(),
+            system_err: String::new(),
+        })
+        .is_empty());
 
         // 2. Storage uses real per-client usage_graph (+9.9 GB for client 1, "—" and no sparkline for client 99 with empty series)
         let (st, stor) = authed_get("/storage").await;

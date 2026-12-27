@@ -17,15 +17,6 @@
   </div>
 </div>
 
-{% if !overview.health_alerts.is_empty() %}
-<div class="card card-pad" role="alert" style="border-color:var(--err);background:var(--err-soft);color:var(--err);font-size:13px;display:flex;flex-direction:column;gap:4px">
-  <strong>UrBackup Server Health Alert</strong>
-  {% for alert in overview.health_alerts %}
-  <div>{{ alert }}</div>
-  {% endfor %}
-</div>
-{% endif %}
-
 {% if !notice_banner.is_empty() %}
 <div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
   {{ notice_banner }}
@@ -34,6 +25,23 @@
 
 <!-- KPI Row (3 balanced, clickable cards) -->
 <div id="dashboard-live" data-live-poll="/" data-live-interval="3000" data-live-active="{% if !active_jobs.is_empty() %}true{% else %}false{% endif %}" style="display:flex;flex-direction:column;gap:16px">
+{% if !overview.health_alerts.is_empty() %}
+<div data-health-alerts-container style="display:flex;flex-direction:column;gap:8px">
+  <div class="card card-pad" role="alert" data-health-alerts-card style="border-color:var(--err);background:var(--err-soft);color:var(--err);font-size:13px;display:flex;flex-direction:column;gap:8px">
+    <strong>UrBackup Server Health Alert</strong>
+    {% for alert in overview.health_alerts %}
+    <div data-health-alert="{{ alert }}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span>{{ alert }}</span>
+      <button type="button" class="btn btn-sm" data-dismiss-health-alert="{{ alert }}">Dismiss</button>
+    </div>
+    {% endfor %}
+  </div>
+  <div data-dismissed-alerts-bar style="display:none;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-subtle);font-size:12px" class="muted">
+    <span data-dismissed-alerts-count></span>
+    <button type="button" class="btn btn-sm" data-restore-health-alerts>Show</button>
+  </div>
+</div>
+{% endif %}
 <div class="kpi-grid-3">
   <a href="/logs" class="card kpi-card" style="display:flex">
     <div class="kpi-label">

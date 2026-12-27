@@ -315,3 +315,30 @@ test("parseDefaultDirs and serializeDefaultDirs preserve Name, Path, Optional, a
     { path: "/home", name: "Home", optional: true, extraFlags: [] },
   ]);
 });
+
+test("parseDismissedAlerts, dismissAlert, and filterVisibleAlerts handle exact-match dismissal", () => {
+  assert.deepEqual(Core.parseDismissedAlerts(""), []);
+  assert.deepEqual(Core.parseDismissedAlerts("{not-json"), []);
+  assert.deepEqual(Core.parseDismissedAlerts("123"), []);
+  assert.deepEqual(
+    Core.parseDismissedAlerts(JSON.stringify(["Alert A", " ", 42, "Alert A", "Alert B"])),
+    ["Alert A", "Alert B"]
+  );
+
+  let dismissed = Core.dismissAlert([], "Backup storage directory check failed (max 255 bytes): File name too long (code: 36)");
+  dismissed = Core.dismissAlert(dismissed, "Backup storage directory check failed (max 255 bytes): File name too long (code: 36)");
+  assert.equal(dismissed.length, 1);
+
+  // Dismissed alert is hidden, while a new/different error stays visible
+  const filtered = Core.filterVisibleAlerts(
+    [
+      "Backup storage directory check failed (max 255 bytes): File name too long (code: 36)",
+      "Backup volume full",
+    ],
+    dismissed
+  );
+  assert.deepEqual(filtered, {
+    visible: ["Backup volume full"],
+    dismissedCount: 1,
+  });
+});

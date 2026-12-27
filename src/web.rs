@@ -672,6 +672,31 @@ fn trend_period_labels(points: &[StoragePoint]) -> (String, String) {
     }
 }
 
+pub fn format_health_alerts(health: &api::ServerHealth) -> Vec<String> {
+    let max_path = health.max_path_str.trim();
+    let sys_err = health.system_err.trim();
+    let mut alerts = Vec::new();
+    if health.dir_error {
+        let msg = match (max_path.is_empty(), sys_err.is_empty()) {
+            (false, false) => format!("Backup storage directory check failed {max_path}: {sys_err}"),
+            (true, false) => format!("Backup storage directory check failed: {sys_err}"),
+            (false, true) => format!("Backup storage directory check failed {max_path}"),
+            (true, true) => {
+                "UrBackup server reported a backup storage directory error (dir_error).".into()
+            }
+        };
+        alerts.push(msg);
+    } else {
+        match (max_path.is_empty(), sys_err.is_empty()) {
+            (false, false) => alerts.push(format!("Backup path warning {max_path}: {sys_err}")),
+            (false, true) => alerts.push(format!("UrBackup path length warning: {max_path}")),
+            (true, false) => alerts.push(sys_err.to_string()),
+            (true, true) => {}
+        }
+    }
+    alerts
+}
+
 fn format_image_format_label(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "vhdz" => "VHDZ".into(),
@@ -1301,23 +1326,10 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
     let file_backups_disabled = parse_bool_setting("no_file_backups").unwrap_or(false);
     let image_file_format = format_image_format_label(&get_str("image_file_format"));
 
-    let mut health_alerts = Vec::new();
-    if let Ok(health) = status_check_res {
-        if health.dir_error {
-            health_alerts.push(
-                "UrBackup server reported a backup storage directory error (dir_error).".into(),
-            );
-        }
-        if !health.max_path_str.trim().is_empty() {
-            health_alerts.push(format!(
-                "UrBackup path length warning: {}",
-                health.max_path_str.trim()
-            ));
-        }
-        if !health.system_err.trim().is_empty() {
-            health_alerts.push(health.system_err.trim().to_string());
-        }
-    }
+    let health_alerts = match status_check_res {
+        Ok(health) => format_health_alerts(&health),
+        Err(_) => Vec::new(),
+    };
 
     let server_version = detected_version.unwrap_or_else(|| api.version().as_str().into());
     let overview = ServerOverview {

@@ -355,6 +355,51 @@
     return lines.join("\n");
   }
 
+  function parseDismissedAlerts(rawJson) {
+    if (typeof rawJson !== "string" || !rawJson.trim()) return [];
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set();
+      const out = [];
+      for (const item of parsed) {
+        if (typeof item !== "string") continue;
+        const clean = item.trim();
+        if (!clean || seen.has(clean)) continue;
+        seen.add(clean);
+        out.push(clean);
+        if (out.length >= 64) break;
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function dismissAlert(list, message) {
+    const clean = String(message == null ? "" : message).trim();
+    const base = Array.isArray(list) ? list.filter((s) => typeof s === "string" && s.trim()) : [];
+    if (!clean) return base;
+    if (base.includes(clean)) return base;
+    return [...base, clean].slice(-64);
+  }
+
+  function filterVisibleAlerts(alerts, dismissedList) {
+    const dismissed = new Set(Array.isArray(dismissedList) ? dismissedList : []);
+    const visible = [];
+    let dismissedCount = 0;
+    for (const a of Array.isArray(alerts) ? alerts : []) {
+      const clean = String(a == null ? "" : a).trim();
+      if (!clean) continue;
+      if (dismissed.has(clean)) {
+        dismissedCount++;
+      } else {
+        visible.push(clean);
+      }
+    }
+    return { visible, dismissedCount };
+  }
+
   return {
     VALID_THEMES,
     VALID_LOG_LEVELS,
@@ -384,5 +429,8 @@
     shouldInterceptNavLink,
     parseDefaultDirs,
     serializeDefaultDirs,
+    parseDismissedAlerts,
+    dismissAlert,
+    filterVisibleAlerts,
   };
 });

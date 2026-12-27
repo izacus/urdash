@@ -223,6 +223,57 @@
     }
   });
 
+  const DISMISSED_ALERTS_KEY = "urdash-dismissed-alerts";
+
+  function readDismissedAlerts() {
+    try {
+      return Core.parseDismissedAlerts(localStorage.getItem(DISMISSED_ALERTS_KEY) || "");
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeDismissedAlerts(list) {
+    try {
+      if (!list || list.length === 0) {
+        localStorage.removeItem(DISMISSED_ALERTS_KEY);
+      } else {
+        localStorage.setItem(DISMISSED_ALERTS_KEY, JSON.stringify(list));
+      }
+    } catch (_) {}
+  }
+
+  function syncHealthAlerts(scope) {
+    const rootEl = scope || document;
+    const containers = rootEl.querySelectorAll("[data-health-alerts-container]");
+    if (!containers.length) return;
+    const dismissed = readDismissedAlerts();
+    containers.forEach((container) => {
+      const items = Array.from(container.querySelectorAll("[data-health-alert]"));
+      const messages = items.map((el) => el.getAttribute("data-health-alert") || "");
+      const { visible, dismissedCount } = Core.filterVisibleAlerts(messages, dismissed);
+      const visibleSet = new Set(visible);
+      items.forEach((el) => {
+        const msg = (el.getAttribute("data-health-alert") || "").trim();
+        el.style.display = visibleSet.has(msg) ? "flex" : "none";
+      });
+      const card = container.querySelector("[data-health-alerts-card]");
+      if (card) {
+        card.style.display = visible.length > 0 ? "flex" : "none";
+      }
+      const bar = container.querySelector("[data-dismissed-alerts-bar]");
+      const countEl = container.querySelector("[data-dismissed-alerts-count]");
+      if (bar && countEl) {
+        if (dismissedCount > 0) {
+          countEl.textContent = `${dismissedCount} dismissed server ${dismissedCount === 1 ? "alert" : "alerts"}`;
+          bar.style.display = "flex";
+        } else {
+          bar.style.display = "none";
+        }
+      }
+    });
+  }
+
   function localizeDates(scope) {
     const rootEl = scope || document;
     const navLocale = (typeof navigator !== "undefined" && navigator.language) || "";
@@ -415,6 +466,23 @@
       return;
     }
 
+    const dismissAlertBtn = e.target.closest("[data-dismiss-health-alert]");
+    if (dismissAlertBtn) {
+      const msg = dismissAlertBtn.getAttribute("data-dismiss-health-alert") || "";
+      const next = Core.dismissAlert(readDismissedAlerts(), msg);
+      writeDismissedAlerts(next);
+      syncHealthAlerts(document);
+      showToast("Server alert dismissed");
+      return;
+    }
+
+    const restoreAlertsBtn = e.target.closest("[data-restore-health-alerts]");
+    if (restoreAlertsBtn) {
+      writeDismissedAlerts([]);
+      syncHealthAlerts(document);
+      return;
+    }
+
     const toastEl = e.target.closest("[data-toast]");
     if (toastEl && !toastEl.disabled) {
       showToast(toastEl.getAttribute("data-toast") || "");
@@ -562,6 +630,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     applyTheme(localStorage.getItem("urdash-theme") || "auto");
     localizeDates(document);
+    syncHealthAlerts(document);
 
     if (localStorage.getItem("urdash-sidebar") === "collapsed") {
       const shell = document.getElementById("app-shell");
@@ -790,6 +859,7 @@
             const fresh = doc.getElementById(regionId);
             const current = document.getElementById(regionId);
             if (fresh && current) {
+              syncHealthAlerts(fresh);
               current.replaceWith(fresh);
               localizeDates(fresh);
               // Re-apply any active table search filters after live swap
