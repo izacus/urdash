@@ -8,7 +8,7 @@
     <h1 class="page-title">Fleet Overview</h1>
     <p class="page-subtitle">
       UrBackup {{ overview.server_version }} · Storage at <span class="mono">{{ overview.storage_path }}</span> ·
-      {% if overview.image_backups_disabled %}Image backups disabled by policy{% else %}File &amp; image backups enabled{% endif %}
+      {% if overview.file_backups_disabled && overview.image_backups_disabled %}File &amp; image backups disabled by policy{% else if overview.image_backups_disabled %}Image backups disabled by policy{% else if overview.file_backups_disabled %}File backups disabled by policy{% else %}File &amp; image backups enabled{% endif %}
     </p>
   </div>
   <div class="page-actions">
@@ -16,6 +16,15 @@
     <a href="/clients/add" class="btn btn-primary">+ Add Client</a>
   </div>
 </div>
+
+{% if !overview.health_alerts.is_empty() %}
+<div class="card card-pad" role="alert" style="border-color:var(--err);background:var(--err-soft);color:var(--err);font-size:13px;display:flex;flex-direction:column;gap:4px">
+  <strong>UrBackup Server Health Alert</strong>
+  {% for alert in overview.health_alerts %}
+  <div>{{ alert }}</div>
+  {% endfor %}
+</div>
+{% endif %}
 
 {% if !notice_banner.is_empty() %}
 <div class="card card-pad" style="border-color:var(--accent-border);background:var(--accent-soft);font-size:13px">
@@ -189,15 +198,19 @@
   <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
     <div class="card">
       <div class="card-header">
-        <h2 class="card-title">Storage Trend (14d)</h2>
+        <h2 class="card-title">Storage Trend{% if !trend_period_short.is_empty() %} {{ trend_period_short }}{% endif %}</h2>
         <a href="/storage" class="muted" style="font-size:12px">Details →</a>
       </div>
       <div class="card-pad">
-        {{ storage_svg|safe }}
-        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;gap:8px">
-          <span class="nowrap">{{ trend_start_label }}</span>
-          <span class="nowrap">{{ trend_end_label }}</span>
-        </div>
+        {% if !storage_svg.is_empty() %}
+          {{ storage_svg|safe }}
+          <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;gap:8px">
+            <span class="nowrap">{{ trend_start_label }}</span>
+            <span class="nowrap">{{ trend_end_label }}</span>
+          </div>
+        {% else %}
+          <div class="muted" style="font-size:12.5px;padding:18px 0;text-align:center">Not enough historical data yet to plot a storage trend.</div>
+        {% endif %}
       </div>
     </div>
 
@@ -230,12 +243,6 @@
           </tbody>
         </table>
       </div>
-      {% if fleet_hidden_count > 0 %}
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-top:1px solid var(--border);background:var(--bg-subtle);flex-wrap:wrap">
-        <span class="muted" style="font-size:12.5px">Showing {{ fleet_shown_count }} of {{ clients_count }} clients (prioritizing alerts &amp; active jobs) · {{ fleet_hidden_count }} more in fleet</span>
-        <a href="/clients" class="btn btn-sm">View all {{ clients_count }} clients →</a>
-      </div>
-      {% endif %}
     </div>
   </div>
 </div>

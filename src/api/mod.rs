@@ -125,6 +125,14 @@ pub enum RestoreMode {
     OriginalDestination,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AddedClient {
+    pub client_id: u64,
+    pub client_name: String,
+    pub authkey: String,
+    pub already_exists: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SettingsNav {
     /// Real UrBackup groups with `id > 0` (`(id, name)`). Group `0` is Server Defaults.
@@ -194,8 +202,14 @@ pub trait UrBackupApi: Send + Sync {
     async fn recalculate_stats(&self, ses: &str) -> Result<(), ApiError>;
     async fn create_group(&self, ses: &str, name: &str) -> Result<(), ApiError>;
     async fn delete_group(&self, ses: &str, name: &str) -> Result<(), ApiError>;
-    async fn add_client(&self, ses: &str, name: &str) -> Result<(), ApiError>;
+    async fn add_client(&self, ses: &str, name: &str) -> Result<AddedClient, ApiError>;
     async fn add_extra_client(&self, ses: &str, host_or_ip: &str) -> Result<(), ApiError>;
+    async fn download_client_installer(
+        &self,
+        client_id: u64,
+        authkey: &str,
+        os: &str,
+    ) -> Result<(String, String, Vec<u8>), ApiError>;
     async fn start_restore(&self, ses: &str, target: &RestoreTarget) -> Result<(), ApiError>;
     async fn download_file(
         &self,

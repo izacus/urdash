@@ -298,8 +298,22 @@ pub struct RawImageBackupEntry {
     pub incremental: bool,
     #[serde(default, deserialize_with = "de_flexible_bool")]
     pub archived: bool,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub disable_delete: bool,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub size_bytes: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AddClientResponse {
+    #[serde(default)]
+    pub new_clientid: u64,
+    #[serde(default)]
+    pub new_clientname: String,
+    #[serde(default)]
+    pub new_authkey: String,
+    #[serde(default, deserialize_with = "de_flexible_bool")]
+    pub already_exists: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -525,6 +539,26 @@ pub fn build_rpc_url(base_url: &str, action: &str) -> String {
     format!("{trimmed}/x?a={action}")
 }
 
+pub fn format_duration_secs(secs: i64) -> String {
+    if secs <= 0 {
+        return "< 1s".into();
+    }
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    let total_mins = secs / 60;
+    if total_mins < 60 {
+        return format!("{total_mins} min");
+    }
+    let hours = total_mins / 60;
+    let rem_mins = total_mins % 60;
+    if rem_mins == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h {rem_mins}m")
+    }
+}
+
 pub fn format_speed_bpms(speed_bpms: f64) -> String {
     if !speed_bpms.is_finite() || speed_bpms <= 0.0 {
         return "—".into();
@@ -634,6 +668,26 @@ mod tests {
         assert_eq!(format_speed_bpms(62.5), "500 Kbit/s");
         assert_eq!(format_speed_bpms(0.0), "—");
         assert_eq!(format_speed_bpms(-5.0), "—");
+        assert_eq!(format_duration_secs(0), "< 1s");
+        assert_eq!(format_duration_secs(45), "45s");
+        assert_eq!(format_duration_secs(120), "2 min");
+        assert_eq!(format_duration_secs(3600), "1h");
+        assert_eq!(format_duration_secs(5400), "1h 30m");
+
+        let img_resp: BackupsResponse = parse_rpc_response(
+            r#"{"backups":[],"backup_images":[{"id":77,"backuptime":1766320200,"letter":"C:","incremental":0,"archived":1,"disable_delete":1,"size_bytes":1073741824}]}"#,
+        )
+        .unwrap();
+        assert_eq!(img_resp.backup_images.len(), 1);
+        assert!(img_resp.backup_images[0].disable_delete);
+
+        let add_resp: AddClientResponse = parse_rpc_response(
+            r#"{"new_clientid":12,"new_clientname":"edge-01","new_authkey":"KEY999","already_exists":false}"#,
+        )
+        .unwrap();
+        assert_eq!(add_resp.new_clientid, 12);
+        assert_eq!(add_resp.new_authkey, "KEY999");
+        assert!(!add_resp.already_exists);
         assert_eq!(p.lastacts[0].size_bytes, -57032000);
         assert_eq!(format_bytes(-57032000), "-54.39 MB");
 

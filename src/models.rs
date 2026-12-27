@@ -146,7 +146,7 @@ pub struct GroupInfo {
     pub name: String,
     pub members: Vec<String>,
     pub description: String,
-    pub overrides_count: usize,
+    pub overrides_count: Option<usize>,
 }
 
 impl GroupInfo {
@@ -184,6 +184,9 @@ pub struct ServerOverview {
     pub used_pct: f64,
     pub max_concurrent: u32,
     pub cleanup_window: String,
+    pub file_backups_disabled: bool,
     pub image_backups_disabled: bool,
+    pub image_file_format: String,
+    pub health_alerts: Vec<String>,
     pub mock_mode: bool,
 }

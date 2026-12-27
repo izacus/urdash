@@ -22,16 +22,20 @@
 <div class="grid-main-side">
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">Total Storage Usage (14 Days)</h2>
+      <h2 class="card-title">Total Storage Usage{% if !trend_period_long.is_empty() %} {{ trend_period_long }}{% endif %}</h2>
       <span class="badge badge-accent mono">{{ overview.used_human }} / {{ overview.quota_human }}</span>
     </div>
     <div class="card-pad">
-      {{ storage_svg|safe }}
-      <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px;flex-wrap:wrap;gap:8px">
-        <span class="nowrap">{{ trend_start_label }}</span>
-        <span class="nowrap">{{ trend_min_label }}</span>
-        <span class="nowrap">{{ trend_end_label }}</span>
-      </div>
+      {% if !storage_svg.is_empty() %}
+        {{ storage_svg|safe }}
+        <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px;flex-wrap:wrap;gap:8px">
+          <span class="nowrap">{{ trend_start_label }}</span>
+          <span class="nowrap">{{ trend_min_label }}</span>
+          <span class="nowrap">{{ trend_end_label }}</span>
+        </div>
+      {% else %}
+        <div class="muted" style="font-size:12.5px;padding:24px 0;text-align:center">Not enough historical data yet to plot a storage trend.</div>
+      {% endif %}
     </div>
   </div>
 
@@ -55,7 +59,7 @@
   <div class="card-header"><h2 class="card-title">Backup Statistics</h2></div>
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>Client</th><th>Group</th><th>14d Growth</th><th style="text-align:right">Images</th><th style="text-align:right">Files</th><th style="text-align:right">Total</th><th style="text-align:right">Share</th></tr></thead>
+      <thead><tr><th>Client</th><th>Group</th><th>Trend</th><th style="text-align:right">Images</th><th style="text-align:right">Files</th><th style="text-align:right">Total</th><th style="text-align:right">Share</th></tr></thead>
       <tbody>
         {% for row in client_rows %}
         <tr class="clickable-row" data-href="/clients/{{ row.client.id }}?tab=storage">

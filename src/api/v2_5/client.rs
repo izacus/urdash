@@ -3,8 +3,9 @@
 use super::auth::compute_login_hash;
 use super::dto::*;
 use crate::api::{
-    ApiError, AuthSession, BackupTriggerKind, ClientOptions, ClientUsage, RestoreTarget,
-    ServerApiVersion, ServerHealth, SettingsNav, SettingsScope, StatusSnapshot, UrBackupApi,
+    AddedClient, ApiError, AuthSession, BackupTriggerKind, ClientOptions, ClientUsage,
+    RestoreTarget, ServerApiVersion, ServerHealth, SettingsNav, SettingsScope, StatusSnapshot,
+    UrBackupApi,
 };
 use crate::mock::{encode_uri_component, sanitize_path};
 use crate::models::*;
@@ -361,8 +362,8 @@ impl UrBackupApi for UrBackupV25Client {
                 id: 0,
                 name,
                 members,
-                description: "Configured on UrBackup server".into(),
-                overrides_count: 0,
+                description: String::new(),
+                overrides_count: None,
             })
             .collect();
 
@@ -470,7 +471,7 @@ impl UrBackupApi for UrBackupV25Client {
                     details: if a.details.is_empty() { "—".into() } else { a.details },
                     started_at: fmt_unix(a.backuptime),
                     started_ts: a.backuptime,
-                    duration: format!("{} min", a.duration / 60),
+                    duration: format_duration_secs(a.duration),
                     duration_secs: a.duration,
                     storage_delta: if is_restore {
                         "—".into()
@@ -524,7 +525,7 @@ impl UrBackupApi for UrBackupV25Client {
                 incremental: img.incremental,
                 size_human: format_bytes(img.size_bytes),
                 archived: img.archived,
-                can_delete: true,
+                can_delete: !img.disable_delete,
             });
         }
 
@@ -866,11 +867,20 @@ impl UrBackupApi for UrBackupV25Client {
         Ok(())
     }
 
-    async fn add_client(&self, ses: &str, name: &str) -> Result<(), ApiError> {
+    async fn add_client(&self, ses: &str, name: &str) -> Result<AddedClient, ApiError> {
         let mut req = Map::new();
         req.insert("clientname".into(), json!(name));
-        let _: Value = self.rpc_post("add_client", Some(ses), req).await?;
-        Ok(())
+        let raw: AddClientResponse = self.rpc_post("add_client", Some(ses), req).await?;
+        Ok(AddedClient {
+            client_id: raw.new_clientid,
+            client_name: if raw.new_clientname.is_empty() {
+                name.to_string()
+            } else {
+                raw.new_clientname
+            },
+            authkey: raw.new_authkey,
+            already_exists: raw.already_exists,
+        })
     }
 
     async fn add_extra_client(&self, ses: &str, host_or_ip: &str) -> Result<(), ApiError> {
@@ -878,6 +888,65 @@ impl UrBackupApi for UrBackupV25Client {
         req.insert("hostname".into(), json!(host_or_ip));
         let _: Value = self.rpc_post("status", Some(ses), req).await?;
         Ok(())
+    }
+
+    async fn download_client_installer(
+        &self,
+        client_id: u64,
+        authkey: &str,
+        os: &str,
+    ) -> Result<(String, String, Vec<u8>), ApiError> {
+        let (os_param, fallback_ct, fallback_name) = match os {
+            "windows" => (
+                "windows",
+                "application/octet-stream",
+                format!("UrBackup_Client_{client_id}.exe"),
+            ),
+            "linux" => (
+                "linux",
+                "application/x-sh",
+                format!("UrBackup_Client_{client_id}.sh"),
+            ),
+            _ => {
+                return Err(ApiError::ServerError("Unsupported installer OS".into()));
+            }
+        };
+        let enc_key = encode_uri_component(authkey);
+        let url = format!(
+            "{}/x?a=download_client&lang=en&clientid={client_id}&authkey={enc_key}&os={os_param}",
+            self.base_url
+        );
+        let redact = |s: String| s.replace(&enc_key, "[REDACTED]").replace(authkey, "[REDACTED]");
+        let safe_url = redact(url.clone());
+
+        crate::log_debug!("urbackup.download", "GET {safe_url}");
+        let resp = self.http.get(&url).send().await.map_err(|e| {
+            let err_str = redact(e.to_string());
+            crate::log_error!("urbackup.download", "GET {safe_url} -> network error: {err_str}");
+            ApiError::Http(err_str)
+        })?;
+        let status = resp.status();
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(fallback_ct)
+            .to_string();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            crate::log_error!(
+                "urbackup.download",
+                "GET {safe_url} -> HTTP {status} body={}",
+                crate::logging::body_preview(&body, 300)
+            );
+            return Err(ApiError::Http(format!("HTTP {status} from download_client")));
+        }
+        let bytes = resp.bytes().await.map_err(|e| {
+            let err_str = redact(e.to_string());
+            crate::log_error!("urbackup.download", "GET {safe_url} -> body read error: {err_str}");
+            ApiError::Http(err_str)
+        })?;
+        Ok((ct, fallback_name, bytes.to_vec()))
     }
 
     async fn start_restore(&self, ses: &str, target: &RestoreTarget) -> Result<(), ApiError> {

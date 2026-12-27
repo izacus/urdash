@@ -744,26 +744,6 @@
       updateBulkToolbar();
     }
 
-    const newClientInput = document.getElementById("new-client-name");
-    if (newClientInput) {
-      const updateInstallers = () => {
-        const artifacts = Core.buildInstallerArtifacts(
-          newClientInput.value,
-          newClientInput.getAttribute("data-server-host")
-        );
-        const winEl = document.getElementById("win-installer-url");
-        const linEl = document.getElementById("lin-installer-cmd");
-        const winCopy = document.getElementById("win-copy-btn");
-        const linCopy = document.getElementById("lin-copy-btn");
-        if (winEl) winEl.textContent = artifacts.winUrl;
-        if (linEl) linEl.textContent = artifacts.linCmd;
-        if (winCopy) winCopy.setAttribute("data-copy", artifacts.winUrl);
-        if (linCopy) linCopy.setAttribute("data-copy", artifacts.linCmd);
-      };
-      newClientInput.addEventListener("input", updateInstallers);
-      updateInstallers();
-    }
-
     // Adaptive live auto-refresh polling for Dashboard & Activities
     // (1s while any active job is running, 3s when idle; pauses in background tabs)
     const liveRegion = document.querySelector("[data-live-poll]");

@@ -25,6 +25,7 @@ pub struct FakeUrBackup {
     pub calls: Arc<Mutex<Vec<RecordedCall>>>,
     pub expire_sessions: Arc<AtomicBool>,
     pub indexing_progress: Arc<AtomicBool>,
+    pub health_error: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +38,7 @@ impl FakeUrBackup {
         let calls: Arc<Mutex<Vec<RecordedCall>>> = Arc::new(Mutex::new(Vec::new()));
         let expire_sessions = Arc::new(AtomicBool::new(false));
         let indexing_progress = Arc::new(AtomicBool::new(false));
+        let health_error = Arc::new(AtomicBool::new(false));
         let server_excludes: Arc<Mutex<String>> =
             Arc::new(Mutex::new("*:\\pagefile.sys;*.tmp".to_string()));
         let client_excludes: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -48,6 +50,7 @@ impl FakeUrBackup {
         let calls_ref = calls.clone();
         let expire_ref = expire_sessions.clone();
         let indexing_ref = indexing_progress.clone();
+        let health_ref = health_error.clone();
         let server_excludes_ref = server_excludes.clone();
         let client_excludes_ref = client_excludes.clone();
         let fake_groups_ref = fake_groups.clone();
@@ -66,6 +69,7 @@ impl FakeUrBackup {
                 let calls = calls_ref.clone();
                 let expire = expire_ref.clone();
                 let indexing = indexing_ref.clone();
+                let health = health_ref.clone();
                 let expected = expected_pw.clone();
                 async move {
                     calls.lock().unwrap().push((q.a.clone(), body.clone()));
@@ -125,9 +129,46 @@ impl FakeUrBackup {
                                 {"name": "LiveWebSrv", "files": 1.2e+10, "images": 0, "used": 1.2e+10}
                             ]
                         })),
-                        "usagegraph" => Json(json!({
-                            "data": [{"xlabel": "Dec 22", "data": 78.0}, {"xlabel": "Dec 23", "data": 79.9}]
-                        })),
+                        "status_check" => {
+                            if health.load(Ordering::SeqCst) {
+                                Json(json!({
+                                    "dir_error": true,
+                                    "max_path_str": "",
+                                    "system_err": "Backup volume nearly full"
+                                }))
+                            } else {
+                                Json(json!({
+                                    "dir_error": false,
+                                    "max_path_str": "",
+                                    "system_err": ""
+                                }))
+                            }
+                        }
+                        "add_client" => {
+                            let cname = body.get("clientname").cloned().unwrap_or_default();
+                            Json(json!({
+                                "new_clientid": 12,
+                                "new_clientname": cname,
+                                "new_authkey": "TEST_AUTHKEY_123",
+                                "added_new_client": true,
+                                "already_exists": false
+                            }))
+                        }
+                        "usagegraph" => {
+                            match body.get("clientid").map(|s| s.as_str()) {
+                                Some("1") => Json(json!({
+                                    "data": [
+                                        {"xlabel": "Dec 21", "data": 70.0},
+                                        {"xlabel": "Dec 22", "data": 75.5},
+                                        {"xlabel": "Dec 23", "data": 79.9}
+                                    ]
+                                })),
+                                Some("99") => Json(json!({ "data": [] })),
+                                _ => Json(json!({
+                                    "data": [{"xlabel": "Dec 22", "data": 78.0}, {"xlabel": "Dec 23", "data": 79.9}]
+                                })),
+                            }
+                        }
                         "logs" => {
                             if body.contains_key("logid") {
                                 Json(json!({
@@ -147,7 +188,9 @@ impl FakeUrBackup {
                             } else {
                                 Json(json!({
                                     "backups": [{"id": 41, "backuptime": 1766320200, "incremental": 1, "archived": 0, "disable_delete": 0, "size_bytes": 571020000}],
-                                    "backup_images": []
+                                    "backup_images": [
+                                        {"id": 901, "backuptime": 1766320200, "letter": "C:", "incremental": 0, "archived": 1, "disable_delete": 1, "size_bytes": 21474836480_i64}
+                                    ]
                                 }))
                             }
                         }
@@ -242,6 +285,7 @@ impl FakeUrBackup {
                                         "max_sim_backups": "4",
                                         "global_soft_fs_quota": "800G",
                                         "no_images": "1",
+                                        "image_file_format": "cowraw",
                                         "exclude_files": { "value": srv_ex }
                                     }
                                 }))
@@ -253,6 +297,16 @@ impl FakeUrBackup {
             })
             .get(|Query(q): Query<HashMap<String, String>>| async move {
                 let action = q.get("a").map(|s| s.as_str()).unwrap_or("");
+                if action == "download_client" {
+                    if q.get("authkey").map(|s| s.as_str()) != Some("TEST_AUTHKEY_123") {
+                        return (StatusCode::FORBIDDEN, "bad authkey").into_response();
+                    }
+                    return (
+                        [(header::CONTENT_TYPE, "application/x-sh")],
+                        b"#!/bin/sh\necho LIVE_INSTALLER_PAYLOAD\n".to_vec(),
+                    )
+                        .into_response();
+                }
                 let sa = q.get("sa").map(|s| s.as_str()).unwrap_or("");
                 if action != "backups" || (sa != "zipdl" && sa != "filesdl") {
                     return (StatusCode::NOT_FOUND, "not found").into_response();
@@ -287,6 +341,7 @@ impl FakeUrBackup {
             calls,
             expire_sessions,
             indexing_progress,
+            health_error,
         }
     }
 }

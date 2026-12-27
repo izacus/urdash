@@ -53,7 +53,10 @@ impl MockStore {
             used_pct: 14.9,
             max_concurrent: 2,
             cleanup_window: "1-7/1-3 (Daily 01:00–03:00)".into(),
+            file_backups_disabled: false,
             image_backups_disabled: true,
+            image_file_format: "VHDZ".into(),
+            health_alerts: Vec::new(),
             mock_mode: true,
         };
 
@@ -411,21 +414,21 @@ impl MockStore {
                 name: "Windows".into(),
                 members: vec!["laptop-01".into(), "workstation-02".into()],
                 description: "Workstations with VSS shadow copies and workstation exclude patterns".into(),
-                overrides_count: 1,
+                overrides_count: Some(1),
             },
             GroupInfo {
                 id: 2,
                 name: "Linux servers".into(),
                 members: vec!["pi-home".into(), "web-srv-01".into()],
                 description: "Debian 13 servers backing up /etc, /home, /var/lib, and service state".into(),
-                overrides_count: 2,
+                overrides_count: Some(2),
             },
             GroupInfo {
                 id: 3,
                 name: "Linux".into(),
                 members: vec![],
                 description: "General Linux desktop/laptop profile".into(),
-                overrides_count: 1,
+                overrides_count: Some(1),
             },
         ];
 

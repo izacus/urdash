@@ -118,7 +118,7 @@
     <div class="card kpi-card">
       <div class="kpi-label"><span>Image Backups</span></div>
       <div class="kpi-value muted" style="font-size:18px">{% if client.image_disabled %}Disabled{% else %}{{ client.last_image_backup }}{% endif %}</div>
-      <div class="kpi-meta">{% if client.image_disabled %}Disabled by Server policy (<a href="/clients/{{ client.id }}?tab=settings" style="color:var(--accent)">override</a>){% else %}VHDZ incremental enabled{% endif %}</div>
+      <div class="kpi-meta">{% if client.image_disabled %}Disabled by Server policy (<a href="/clients/{{ client.id }}?tab=settings" style="color:var(--accent)">override</a>){% else if overview.image_file_format != "Default" %}{{ overview.image_file_format }} format enabled{% else %}Image backups enabled{% endif %}</div>
     </div>
   </div>
 
@@ -132,7 +132,7 @@
         <table class="data-table">
           <thead><tr><th>Time</th><th>Type</th><th style="text-align:right">Size</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
-            {% for s in client_snapshots %}
+            {% for s in client_file_snapshots %}
             <tr>
               <td class="mono nowrap" data-ts="{{ s.backup_time }}">{{ s.backup_time }}</td>
               <td>{% if s.incremental %}<span class="badge badge-neutral">Incremental</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
@@ -183,7 +183,7 @@
       <div class="card-header">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <h2 class="card-title">File Browser</h2>
-          {% if !client_snapshots.is_empty() %}
+          {% if !client_file_snapshots.is_empty() %}
           <select
             class="select mono"
             style="font-size:12px;padding:4px 8px"
@@ -192,7 +192,7 @@
             data-client-id="{{ client.id }}"
             data-current-path="{{ current_path }}"
           >
-            {% for s in client_snapshots %}
+            {% for s in client_file_snapshots %}
             <option value="{{ s.id }}" {% if selected_backup_id == s.id %}selected{% endif %}>
               {{ s.backup_time }} · #{{ s.id }} ({% if s.incremental %}Incr{% else %}Full{% endif %} · {{ s.size_human }})
             </option>
@@ -283,7 +283,7 @@
           <table class="data-table">
             <thead><tr><th>Backup Time</th><th>Type</th><th style="text-align:right">Size</th><th><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>
-              {% for s in client_snapshots %}
+              {% for s in client_file_snapshots %}
               <tr {% if selected_backup_id == s.id %}class="row-selected"{% endif %}>
                 <td class="nowrap">
                   <a href="/clients/{{ client.id }}?tab=backups&amp;backup={{ s.id }}{% if !current_encoded_path.is_empty() %}&amp;path={{ current_encoded_path }}{% endif %}" class="cell-link mono" data-ts="{{ s.backup_time }}">{{ s.backup_time }}</a>
@@ -294,7 +294,7 @@
                 <td class="nowrap" style="text-align:right">
                   {% if s.can_delete %}
                   <form method="post" action="/clients/{{ client.id }}/backups/{{ s.id }}/delete" data-confirm="Mark snapshot #{{ s.id }} ({{ s.size_human }}) for deletion?" style="display:inline">
-                    <input type="hidden" name="is_image" value="{% if s.kind == "image" %}true{% else %}false{% endif %}" />
+                    <input type="hidden" name="is_image" value="false" />
                     <button type="submit" class="btn btn-sm btn-danger">Delete</button>
                   </form>
                   {% endif %}
@@ -308,9 +308,37 @@
 
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Image Backups (VHD/VHDZ)</h2>
+          <h2 class="card-title">Image Backups</h2>
           {% if client.image_disabled %}<span class="badge badge-neutral">Disabled</span>{% else %}<span class="badge badge-ok">Enabled</span>{% endif %}
         </div>
+        {% if !client_image_snapshots.is_empty() %}
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Backup Time</th><th>Vol</th><th>Type</th><th style="text-align:right">Size</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              {% for s in client_image_snapshots %}
+              <tr>
+                <td class="nowrap">
+                  <span class="mono" data-ts="{{ s.backup_time }}">{{ s.backup_time }}</span>
+                  <div class="faint mono" style="font-size:12px">ID #{{ s.id }}{% if s.archived %} · Archived{% endif %}</div>
+                </td>
+                <td class="mono nowrap">{% if !s.volume.is_empty() %}{{ s.volume }}{% else %}—{% endif %}</td>
+                <td>{% if s.incremental %}<span class="badge badge-neutral">Incr</span>{% else %}<span class="badge badge-info">Full</span>{% endif %}</td>
+                <td class="mono nowrap" style="text-align:right">{{ s.size_human }}</td>
+                <td class="nowrap" style="text-align:right">
+                  {% if s.can_delete %}
+                  <form method="post" action="/clients/{{ client.id }}/backups/{{ s.id }}/delete" data-confirm="Mark image backup #{{ s.id }} ({{ s.size_human }}) for deletion?" style="display:inline">
+                    <input type="hidden" name="is_image" value="true" />
+                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
         <div class="card-pad">
           {% if client.image_disabled %}
             <p class="muted" style="margin:0;font-size:12.5px">Disk image backups are currently disabled by Server policy (<span class="mono">no_images = true</span>). Enable them globally in <a href="/settings" style="color:var(--accent)">Settings</a> or override for {{ client.name }} in <a href="/clients/{{ client.id }}?tab=settings" style="color:var(--accent)">Settings &amp; Overrides</a>.</p>
@@ -318,6 +346,7 @@
             <p class="muted" style="margin:0;font-size:12.5px">No image snapshots recorded yet for {{ client.name }}.</p>
           {% endif %}
         </div>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -417,11 +446,15 @@
 {% else if active_tab == "storage" %}
   <div class="card">
     <div class="card-header">
-      <h2 class="card-title">Storage Trend for {{ client.name }} (14 Days)</h2>
+      <h2 class="card-title">Storage Trend for {{ client.name }}{% if !client_trend_period_long.is_empty() %} {{ client_trend_period_long }}{% endif %}</h2>
       <span class="badge badge-accent mono">{{ client.storage_human }} ({{ client.storage_pct }}% of fleet)</span>
     </div>
     <div class="card-pad">
-      {{ client_storage_svg|safe }}
+      {% if !client_storage_svg.is_empty() %}
+        {{ client_storage_svg|safe }}
+      {% else %}
+        <div class="muted" style="font-size:12.5px;padding:18px 0;text-align:center">Not enough historical data yet to plot a storage trend for {{ client.name }}.</div>
+      {% endif %}
       <div class="mono muted" style="display:flex;justify-content:space-between;font-size:12px;margin-top:8px">
         <span>Files: {{ client.file_storage_human }}</span>
         <span>Images: {{ client.image_storage_human }}</span>

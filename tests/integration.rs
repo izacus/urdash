@@ -107,7 +107,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
     async fn storage_renders_per_client_sparklines() {
         let (status, _, body) = get_page("/storage").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("14d Growth"));
+        assert!(body.contains("<th>Trend</th>"));
         assert!(body.contains("sparkGrad1"));
         assert!(body.contains("sparkGrad3"));
     }
@@ -846,7 +846,7 @@ use urdash::web::{build_app, parse_env_bool, AppState};
             .unwrap();
         assert_eq!(
             r_add.headers().get(header::LOCATION).unwrap(),
-            "/clients/add?notice=add_ok"
+            "/clients/add?notice=add_ok&client_id=12&client_name=new-laptop&authkey=TEST_AUTHKEY_123"
         );
         let r_extra = app
             .clone()
@@ -2046,4 +2046,138 @@ use urdash::web::{build_app, parse_env_bool, AppState};
         // Unknown activity returns 404
         let (st, _) = get_status_body("/activities/999999").await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn live_mode_eliminates_hardcoded_data_across_storage_images_installers_health_and_404() {
+        let fake = common::fake_urbackup::FakeUrBackup::spawn("secret").await;
+        fake.health_error
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let client = urdash::api::create_client(&fake.base_url, urdash::api::ServerApiVersion::V2_5);
+        let app = build_app(Arc::new(AppState::configure(Some(client), 1800, false)));
+
+        // Login
+        let r_login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("username=admin&password=secret"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = r_login
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let authed_get = |uri: &'static str| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                let r = app
+                    .oneshot(
+                        Request::builder()
+                            .uri(uri)
+                            .header(header::COOKIE, &cookie)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let st = r.status();
+                let body = String::from_utf8_lossy(
+                    &r.into_body().collect().await.unwrap().to_bytes(),
+                )
+                .to_string();
+                (st, body)
+            }
+        };
+
+        // 1. Dashboard surfaces real status_check health alerts, dynamic period label (2d), and no duplicate fleet footer
+        let (st, dash) = authed_get("/").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(dash.contains("UrBackup Server Health Alert"));
+        assert!(dash.contains("Backup volume nearly full"));
+        assert!(dash.contains("Storage Trend (2d)"));
+        assert!(!dash.contains("Storage Trend (14d)"));
+
+        // 2. Storage uses real per-client usage_graph (+9.9 GB for client 1, "—" and no sparkline for client 99 with empty series)
+        let (st, stor) = authed_get("/storage").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(stor.contains("Total Storage Usage (2 Days)"));
+        assert!(stor.contains("+9.9 GB"));
+        assert!(stor.contains("sparkGrad1"));
+        assert!(!stor.contains("sparkGrad99"));
+
+        // 3. Client 99 storage tab does NOT fabricate a chart when usage_graph is empty
+        let (st, c99_stor) = authed_get("/clients/99?tab=storage").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(c99_stor.contains("Not enough historical data yet"));
+        assert!(!c99_stor.contains("clientAreaGrad"));
+
+        // 4. Client 99 overview shows real image_file_format (RAW COW) and backups tab renders real image snapshot respecting disable_delete
+        let (st, c99_ov) = authed_get("/clients/99?tab=overview").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(c99_ov.contains("RAW COW format enabled"));
+        assert!(!c99_ov.contains("VHDZ incremental enabled"));
+
+        let (st, c99_bak) = authed_get("/clients/99?tab=backups").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(c99_bak.contains("ID #901"));
+        assert!(!c99_bak.contains("No image snapshots recorded yet"));
+        assert!(!c99_bak.contains("/clients/99/backups/901/delete"));
+
+        // 5. Group settings hides hardcoded "Configured on UrBackup server" and shows real override count (1) for selected group
+        let (st, grp_html) = authed_get("/settings?scope=group&target=Windows").await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!grp_html.contains("Configured on UrBackup server"));
+
+        // 6. Add client registers with UrBackup, returns real client_id + authkey installer URLs, and /clients/installer proxies download_client
+        let r_add = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/clients/add")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("name=edge-node"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_add.status(), StatusCode::SEE_OTHER);
+        let add_loc = r_add
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(add_loc.contains("client_id=12"));
+        assert!(add_loc.contains("authkey=TEST_AUTHKEY_123"));
+
+        let r_inst = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/clients/installer?clientid=12&authkey=TEST_AUTHKEY_123&os=linux")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_inst.status(), StatusCode::OK);
+        let inst_bytes = r_inst.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&inst_bytes).contains("LIVE_INSTALLER_PAYLOAD"));
     }

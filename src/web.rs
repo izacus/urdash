@@ -247,6 +247,7 @@ struct DashboardTemplate<'a> {
     fleet_hidden_count: usize,
     recent_activities: &'a [ActivityItem],
     storage_svg: String,
+    trend_period_short: String,
     trend_start_label: String,
     trend_end_label: String,
 }
@@ -271,7 +272,10 @@ struct AddClientTemplate<'a> {
     clients_count: usize,
     active_jobs_count: usize,
     notice_banner: String,
-    groups: &'a [GroupInfo],
+    registered_client_name: String,
+    registered_client_id: u64,
+    win_installer_url: String,
+    lin_installer_cmd: String,
 }
 
 struct SettingSection {
@@ -305,7 +309,8 @@ struct ClientDetailTemplate<'a> {
     client_active_job: Option<ActiveJob>,
     last_backup_size: String,
     active_tab: String,
-    client_snapshots: Vec<BackupSnapshot>,
+    client_file_snapshots: Vec<BackupSnapshot>,
+    client_image_snapshots: Vec<BackupSnapshot>,
     client_activities: Vec<ActivityItem>,
     client_logs: Vec<LogSummary>,
     selected_backup_id: u64,
@@ -316,6 +321,7 @@ struct ClientDetailTemplate<'a> {
     breadcrumbs: Vec<Breadcrumb>,
     files: Vec<FileEntry>,
     client_storage_svg: String,
+    client_trend_period_long: String,
     setting_sections: Vec<SettingSection>,
     settings_load_error: bool,
 }
@@ -407,6 +413,7 @@ struct StorageTemplate<'a> {
     total_image_human: String,
     client_rows: Vec<ClientStorageRow>,
     storage_svg: String,
+    trend_period_long: String,
     trend_start_label: String,
     trend_min_label: String,
     trend_end_label: String,
@@ -455,6 +462,21 @@ struct ErrorTemplate<'a> {
 #[derive(Deserialize, Default)]
 struct NoticeQuery {
     notice: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct AddClientQuery {
+    notice: Option<String>,
+    client_id: Option<u64>,
+    client_name: Option<String>,
+    authkey: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InstallerDownloadQuery {
+    clientid: u64,
+    authkey: String,
+    os: String,
 }
 
 #[derive(Deserialize)]
@@ -641,6 +663,27 @@ fn trend_labels(points: &[StoragePoint]) -> (String, String, String) {
     (first, min, last)
 }
 
+fn trend_period_labels(points: &[StoragePoint]) -> (String, String) {
+    let n = points.iter().filter(|p| p.gb.is_finite()).count();
+    if n < 2 {
+        (String::new(), String::new())
+    } else {
+        (format!("({n}d)"), format!("({n} Days)"))
+    }
+}
+
+fn format_image_format_label(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "vhdz" => "VHDZ".into(),
+        "vhd" => "VHD".into(),
+        "vhdxz" => "VHDXZ".into(),
+        "vhdx" => "VHDX".into(),
+        "cowraw" => "RAW COW".into(),
+        "" | "default" => "Default".into(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
 fn build_breadcrumbs(clean_path: &str) -> Vec<Breadcrumb> {
     let mut crumbs = Vec::new();
     let mut acc = String::new();
@@ -756,6 +799,7 @@ fn notice_text(code: Option<&str>) -> String {
         Some("stop_mock") => "Mock mode: Stop request simulated. Set URDASH_URBACKUP_URL to stop jobs on a live server.".into(),
         Some("stop_err") => "Failed to stop job on UrBackup server.".into(),
         Some("add_ok") => "Client registered on UrBackup server.".into(),
+        Some("add_exists") => "A client with that name already exists on the UrBackup server.".into(),
         Some("add_mock") => "Mock mode: Client registration simulated. Set URDASH_URBACKUP_URL to add clients on a live server.".into(),
         Some("add_err") => "Failed to register client on UrBackup server.".into(),
         Some("extra_ok") => "Discovery target added on UrBackup server.".into(),
@@ -1115,8 +1159,19 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         return Err(res);
     };
 
-    let (status_res, progress_res, usage_res, graph_res, logs_res, settings_res, nav_res, detected_version) = tokio::join!(
+    let (
+        status_res,
+        status_check_res,
+        progress_res,
+        usage_res,
+        graph_res,
+        logs_res,
+        settings_res,
+        nav_res,
+        detected_version,
+    ) = tokio::join!(
         api.status(&session.ses),
+        api.status_check(&session.ses),
         api.progress(&session.ses),
         api.usage(&session.ses),
         api.usage_graph(&session.ses, "day", None),
@@ -1231,7 +1286,39 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         if w.is_empty() { "Configured on server".into() } else { w }
     };
 
-    let all_images_disabled = !clients.is_empty() && clients.iter().all(|c| c.image_disabled);
+    let parse_bool_setting = |k: &str| -> Option<bool> {
+        let raw = get_str(k);
+        if raw.is_empty() {
+            return None;
+        }
+        Some(matches!(
+            raw.to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ))
+    };
+    let image_backups_disabled = parse_bool_setting("no_images")
+        .unwrap_or_else(|| !clients.is_empty() && clients.iter().all(|c| c.image_disabled));
+    let file_backups_disabled = parse_bool_setting("no_file_backups").unwrap_or(false);
+    let image_file_format = format_image_format_label(&get_str("image_file_format"));
+
+    let mut health_alerts = Vec::new();
+    if let Ok(health) = status_check_res {
+        if health.dir_error {
+            health_alerts.push(
+                "UrBackup server reported a backup storage directory error (dir_error).".into(),
+            );
+        }
+        if !health.max_path_str.trim().is_empty() {
+            health_alerts.push(format!(
+                "UrBackup path length warning: {}",
+                health.max_path_str.trim()
+            ));
+        }
+        if !health.system_err.trim().is_empty() {
+            health_alerts.push(health.system_err.trim().to_string());
+        }
+    }
+
     let server_version = detected_version.unwrap_or_else(|| api.version().as_str().into());
     let overview = ServerOverview {
         server_version,
@@ -1244,7 +1331,10 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
         used_pct,
         max_concurrent,
         cleanup_window,
-        image_backups_disabled: all_images_disabled,
+        file_backups_disabled,
+        image_backups_disabled,
+        image_file_format,
+        health_alerts,
         mock_mode: false,
     };
 
@@ -1272,8 +1362,8 @@ async fn resolve_context(state: &Arc<AppState>, headers: &HeaderMap) -> Result<L
                     id: gid,
                     name,
                     members,
-                    description: "Configured on UrBackup server".into(),
-                    overrides_count: 0,
+                    description: String::new(),
+                    overrides_count: None,
                 }
             })
             .collect()
@@ -1338,6 +1428,7 @@ async fn dashboard(
         .sum();
     let recent_end = store.activities.len().min(6);
     let (trend_start_label, _, trend_end_label) = trend_labels(&store.storage_series_day);
+    let (trend_period_short, _) = trend_period_labels(&store.storage_series_day);
     let (client_groups, fleet_shown_count, fleet_hidden_count) =
         select_dashboard_fleet(&store.clients, DASHBOARD_FLEET_LIMIT);
 
@@ -1357,6 +1448,7 @@ async fn dashboard(
         fleet_hidden_count,
         recent_activities: &store.activities[..recent_end],
         storage_svg: render_storage_svg(&store.storage_series_day, 130.0, "dashAreaGrad"),
+        trend_period_short,
         trend_start_label,
         trend_end_label,
     })
@@ -1596,20 +1688,56 @@ async fn activities_stop_post(
 async fn add_client(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(q): Query<NoticeQuery>,
+    Query(q): Query<AddClientQuery>,
 ) -> Response {
     let ctx = match resolve_context(&state, &headers).await {
         Ok(c) => c,
         Err(resp) => return resp,
     };
     let store = &ctx.store;
+    let scheme = if is_request_https(&headers, state.server_tls) {
+        "https"
+    } else {
+        "http"
+    };
+
+    let mut registered_client_name = String::new();
+    let mut registered_client_id = 0u64;
+    let mut win_installer_url = String::new();
+    let mut lin_installer_cmd = String::new();
+
+    if let (Some(cid), Some(raw_key)) = (q.client_id.filter(|&id| id > 0), q.authkey.as_deref()) {
+        if let Some(key) = validate_short_label(raw_key, 128) {
+            registered_client_id = cid;
+            registered_client_name = q
+                .client_name
+                .as_deref()
+                .and_then(|n| validate_short_label(n, 128))
+                .unwrap_or_else(|| format!("Client #{cid}"));
+            let enc_key = encode_uri_component(&key);
+            let host = &store.overview.server_host;
+            win_installer_url = format!(
+                "{scheme}://{host}/clients/installer?clientid={cid}&authkey={enc_key}&os=windows"
+            );
+            let lin_url = format!(
+                "{scheme}://{host}/clients/installer?clientid={cid}&authkey={enc_key}&os=linux"
+            );
+            let sh_safe_url = lin_url.replace('\'', "'\\''");
+            lin_installer_cmd =
+                format!("TF=$(mktemp) && wget '{sh_safe_url}' -O \"$TF\" && sudo sh \"$TF\"; rm -f \"$TF\"");
+        }
+    }
+
     HtmlTemplate(AddClientTemplate {
         active_nav: "clients",
         overview: &store.overview,
         clients_count: store.clients.len(),
         active_jobs_count: store.active_jobs.len(),
         notice_banner: notice_text(q.notice.as_deref()),
-        groups: &store.groups,
+        registered_client_name,
+        registered_client_id,
+        win_installer_url,
+        lin_installer_cmd,
     })
     .into_response()
 }
@@ -1623,7 +1751,11 @@ async fn add_client_post(
         return (StatusCode::BAD_REQUEST, "Invalid client name").into_response();
     };
     let Some(api) = &state.api else {
-        return Redirect::to("/clients/add?notice=add_mock").into_response();
+        return Redirect::to(&format!(
+            "/clients/add?notice=add_mock&client_id=99&client_name={}&authkey=MOCK_DEMO_AUTHKEY",
+            encode_uri_component(&name)
+        ))
+        .into_response();
     };
     let Some(cookie_id) = extract_cookie(&headers, COOKIE_NAME) else {
         return Redirect::to("/clients/add?notice=auth").into_response();
@@ -1633,7 +1765,22 @@ async fn add_client_post(
     };
     let secure = is_request_https(&headers, state.server_tls);
     match api.add_client(&session.ses, &name).await {
-        Ok(()) => Redirect::to("/clients/add?notice=add_ok").into_response(),
+        Ok(added) if added.already_exists => {
+            Redirect::to("/clients/add?notice=add_exists").into_response()
+        }
+        Ok(added) => {
+            if added.client_id > 0 && !added.authkey.is_empty() {
+                Redirect::to(&format!(
+                    "/clients/add?notice=add_ok&client_id={}&client_name={}&authkey={}",
+                    added.client_id,
+                    encode_uri_component(&added.client_name),
+                    encode_uri_component(&added.authkey),
+                ))
+                .into_response()
+            } else {
+                Redirect::to("/clients/add?notice=add_ok").into_response()
+            }
+        }
         Err(api::ApiError::SessionExpired) => {
             state.sessions.remove(&cookie_id);
             let mut res = Redirect::to("/login").into_response();
@@ -1642,6 +1789,72 @@ async fn add_client_post(
             res
         }
         Err(_) => Redirect::to("/clients/add?notice=add_err").into_response(),
+    }
+}
+
+async fn client_installer_get(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<InstallerDownloadQuery>,
+) -> Response {
+    if q.clientid == 0 {
+        return (StatusCode::BAD_REQUEST, "Invalid clientid").into_response();
+    }
+    let Some(authkey) = validate_short_label(&q.authkey, 128) else {
+        return (StatusCode::BAD_REQUEST, "Invalid authkey").into_response();
+    };
+    let os = match q.os.trim().to_ascii_lowercase().as_str() {
+        "windows" => "windows",
+        "linux" => "linux",
+        _ => return (StatusCode::BAD_REQUEST, "Unsupported os (expected windows or linux)").into_response(),
+    };
+
+    let Some(api) = &state.api else {
+        let (ct, filename, body) = if os == "windows" {
+            (
+                "application/octet-stream",
+                format!("UrBackup_Client_{}.exe", q.clientid),
+                format!("UrDash mock Windows installer for clientid={}\n", q.clientid),
+            )
+        } else {
+            (
+                "application/x-sh",
+                format!("UrBackup_Client_{}.sh", q.clientid),
+                format!("#!/bin/sh\necho 'UrDash mock Linux installer for clientid={}'\n", q.clientid),
+            )
+        };
+        return (
+            [
+                (header::CONTENT_TYPE, ct.to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{filename}\""),
+                ),
+            ],
+            body,
+        )
+            .into_response();
+    };
+
+    match api.download_client_installer(q.clientid, &authkey, os).await {
+        Ok((ct, filename, bytes)) => (
+            [
+                (header::CONTENT_TYPE, ct),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{filename}\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(err) => {
+            crate::log_error!(
+                "download",
+                "Client installer download failed (clientid={}, os={os}): {err}",
+                q.clientid
+            );
+            (StatusCode::BAD_GATEWAY, format!("Installer download failed: {err}")).into_response()
+        }
     }
 }
 
@@ -1713,7 +1926,7 @@ async fn client_detail(
     }
     .to_string();
 
-    let client_snapshots: Vec<BackupSnapshot> = if let Some((api, ses)) = &ctx.live {
+    let all_snapshots: Vec<BackupSnapshot> = if let Some((api, ses)) = &ctx.live {
         api.client_backups(ses, id).await.unwrap_or_default()
     } else {
         store
@@ -1723,6 +1936,8 @@ async fn client_detail(
             .cloned()
             .collect()
     };
+    let (client_image_snapshots, client_file_snapshots): (Vec<BackupSnapshot>, Vec<BackupSnapshot>) =
+        all_snapshots.into_iter().partition(|s| s.kind == "image");
     let client_activities: Vec<ActivityItem> = store
         .activities
         .iter()
@@ -1741,14 +1956,15 @@ async fn client_detail(
         .find(|j| j.client_id == id)
         .cloned();
 
-    // Validate requested backup ID belongs to this client (prevents cross-client IDOR)
+    // Validate requested backup ID belongs to this client's file snapshots (prevents cross-client IDOR)
     let selected_backup_id = q
         .backup
-        .filter(|bid| client_snapshots.iter().any(|s| s.id == *bid))
-        .or_else(|| client_snapshots.first().map(|s| s.id))
+        .filter(|bid| client_file_snapshots.iter().any(|s| s.id == *bid))
+        .or_else(|| client_file_snapshots.first().map(|s| s.id))
         .unwrap_or(0);
-    let last_backup_size = client_snapshots
+    let last_backup_size = client_file_snapshots
         .first()
+        .or_else(|| client_image_snapshots.first())
         .map(|s| s.size_human.clone())
         .unwrap_or_else(|| "—".into());
 
@@ -1785,15 +2001,13 @@ async fn client_detail(
         store.files_for_snapshot(client, selected_backup_id, &clean_path)
     };
     let client_series = if let Some((api, ses)) = &ctx.live {
-        let live_pts = api.usage_graph(ses, "day", Some(id)).await.unwrap_or_default();
-        if live_pts.len() >= 2 {
-            live_pts
-        } else {
-            store.client_storage_series(client)
-        }
+        api.usage_graph(ses, "day", Some(id))
+            .await
+            .unwrap_or_default()
     } else {
         store.client_storage_series(client)
     };
+    let (_, client_trend_period_long) = trend_period_labels(&client_series);
     let client_storage_svg = render_storage_svg(&client_series, 170.0, "clientAreaGrad");
     let mut client_fields = store.effective_settings_for(client);
     let mut settings_load_error = false;
@@ -1846,7 +2060,8 @@ async fn client_detail(
         client_active_job,
         last_backup_size,
         active_tab,
-        client_snapshots,
+        client_file_snapshots,
+        client_image_snapshots,
         client_activities,
         client_logs,
         selected_backup_id,
@@ -1857,6 +2072,7 @@ async fn client_detail(
         breadcrumbs,
         files,
         client_storage_svg,
+        client_trend_period_long,
         setting_sections,
         settings_load_error,
     })
@@ -2649,8 +2865,9 @@ fn render_sparkline_svg(points: &[StoragePoint], grad_id: &str) -> String {
     );
     let (last_x, last_y) = coords[coords.len() - 1];
 
+    let days_count = valid.len();
     format!(
-        r#"<svg viewBox="0 0 {width} {height}" width="108" height="26" role="img" aria-label="14-day storage trend" style="display:block">
+        r#"<svg viewBox="0 0 {width} {height}" width="108" height="26" role="img" aria-label="{days_count}-day storage trend" style="display:block">
   <defs>
     <linearGradient id="{grad_id}" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
@@ -2676,24 +2893,66 @@ async fn storage(
     let store = &ctx.store;
     let (trend_start_label, trend_min_label, trend_end_label) =
         trend_labels(&store.storage_series_day);
+    let (_, trend_period_long) = trend_period_labels(&store.storage_series_day);
     let total_file_bytes: u64 = store.clients.iter().map(|c| c.file_storage_bytes).sum();
     let total_image_bytes: u64 = store.clients.iter().map(|c| c.image_storage_bytes).sum();
     let total_file_human = api::v2_5::dto::format_bytes(total_file_bytes as i64);
     let total_image_human = api::v2_5::dto::format_bytes(total_image_bytes as i64);
+
+    let live_series_by_client: HashMap<u64, Vec<StoragePoint>> =
+        if let Some((api, ses)) = &ctx.live {
+            let sem = Arc::new(tokio::sync::Semaphore::new(8));
+            let mut set = tokio::task::JoinSet::new();
+            for c in &store.clients {
+                let api = api.clone();
+                let ses = ses.clone();
+                let sem = sem.clone();
+                let cid = c.id;
+                set.spawn(async move {
+                    let _permit = sem.acquire_owned().await.ok();
+                    let pts = api
+                        .usage_graph(&ses, "day", Some(cid))
+                        .await
+                        .unwrap_or_default();
+                    (cid, pts)
+                });
+            }
+            let mut map = HashMap::with_capacity(store.clients.len());
+            while let Some(res) = set.join_next().await {
+                if let Ok((cid, pts)) = res {
+                    map.insert(cid, pts);
+                }
+            }
+            map
+        } else {
+            HashMap::new()
+        };
+
     let client_rows: Vec<ClientStorageRow> = store
         .clients
         .iter()
         .map(|c| {
-            let series = store.client_storage_series(c);
-            let first = series.first().map(|p| p.gb).unwrap_or(0.0);
-            let last = series.last().map(|p| p.gb).unwrap_or(0.0);
-            let diff = last - first;
-            let delta_label = if diff >= 0.0 {
-                format!("+{diff:.1} GB")
+            let series = if ctx.live.is_some() {
+                live_series_by_client
+                    .get(&c.id)
+                    .cloned()
+                    .unwrap_or_default()
             } else {
-                format!("{diff:.1} GB")
+                store.client_storage_series(c)
             };
-            let sparkline_svg = render_sparkline_svg(&series, &format!("sparkGrad{}", c.id));
+            let (sparkline_svg, delta_label) = if series.len() >= 2 {
+                let first = series.first().map(|p| p.gb).unwrap_or(0.0);
+                let last = series.last().map(|p| p.gb).unwrap_or(0.0);
+                let diff = last - first;
+                let lbl = if diff >= 0.0 {
+                    format!("+{diff:.1} GB")
+                } else {
+                    format!("{diff:.1} GB")
+                };
+                (render_sparkline_svg(&series, &format!("sparkGrad{}", c.id)), lbl)
+            } else {
+                (String::new(), "—".into())
+            };
             ClientStorageRow {
                 client: c.clone(),
                 sparkline_svg,
@@ -2712,6 +2971,7 @@ async fn storage(
         total_image_human,
         client_rows,
         storage_svg: render_storage_svg(&store.storage_series_day, 180.0, "storageAreaGrad"),
+        trend_period_long,
         trend_start_label,
         trend_min_label,
         trend_end_label,
@@ -2832,6 +3092,8 @@ async fn settings(
         };
 
     let mut fields = fields;
+    let mut selected_group = selected_group;
+    let mut groups_owned = store.groups.clone();
     let mut settings_load_error = false;
     if let Some((api, ses)) = &ctx.live {
         match active_scope.as_str() {
@@ -2843,6 +3105,13 @@ async fn settings(
                 {
                     Ok(live_map) if !live_map.is_empty() => {
                         fields = apply_live_settings(fields, &live_map, &scope_name, "group");
+                        let overridden_count = fields.iter().filter(|f| f.is_overridden).count();
+                        if let Some(ref mut sg) = selected_group {
+                            sg.overrides_count = Some(overridden_count);
+                        }
+                        if let Some(g) = groups_owned.iter_mut().find(|g| g.name == scope_target) {
+                            g.overrides_count = Some(overridden_count);
+                        }
                     }
                     Ok(_) => {
                         settings_load_error = true;
@@ -2945,7 +3214,7 @@ async fn settings(
         settings_load_error,
         selected_group,
         setting_sections: group_settings_by_category(fields),
-        groups: &store.groups,
+        groups: &groups_owned,
         all_clients: &store.clients,
     })
     .into_response()
@@ -3265,6 +3534,10 @@ async fn not_found(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
     let (clients_count, active_jobs_count) = if let Some(api) = &state.api {
         overview.mock_mode = false;
         overview.server_host = display_server_host(&headers, api.base_url());
+        overview.server_version = api
+            .server_version()
+            .await
+            .unwrap_or_else(|| api.version().as_str().into());
         (0, 0)
     } else {
         (state.mock.clients.len(), state.mock.active_jobs.len())
@@ -3331,6 +3604,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/clients/bulk-backup", post(clients_bulk_backup_post))
         .route("/clients/add", get(add_client).post(add_client_post))
         .route("/clients/add-extra", post(add_extra_client_post))
+        .route("/clients/installer", get(client_installer_get))
         .route("/clients/{id}", get(client_detail))
         .route("/clients/{id}/backup", post(client_backup_post))
         .route("/clients/{id}/restore", post(client_restore_post))
